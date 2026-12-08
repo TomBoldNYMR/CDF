@@ -27,7 +27,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,18 +57,25 @@ jobs:
           echo "VERSION=$V" >> "$GITHUB_ENV"
 
       - name: Install build tools (C# compiler and NSIS)
-        timeout-minutes: 12
+        timeout-minutes: 15
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
+          # Ubuntu runners can spend many minutes rebuilding the manual-page index after
+          # installing packages; we don't need it, so switch it off first.
+          echo "set man-db/auto-update false" | sudo debconf-communicate >/dev/null 2>&1 || true
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo dpkg-reconfigure -f noninteractive man-db >/dev/null 2>&1 || true
+          PKGS="mono-mcs mono-devel libmono-system-windows-forms4.0-cil libmono-system-web-extensions4.0-cil nsis"
           # Retry: Ubuntu's package mirrors occasionally stall.
           for attempt in 1 2 3; do
-            if timeout 240 sudo -E apt-get update -q -o Acquire::Retries=3 && \
-               timeout 300 sudo -E apt-get install -y -q --no-install-recommends -o Acquire::Retries=3 \
-                 mono-mcs mono-devel libmono-system-windows-forms4.0-cil libmono-system-web-extensions4.0-cil nsis; then
-              exit 0
+            echo "::group::Attempt $attempt"
+            if timeout 120 sudo -E apt-get update -q -o Acquire::Retries=3 -o Acquire::http::Timeout=30 && \
+               timeout 210 sudo -E apt-get install -y -q --no-install-recommends \
+                 -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Dpkg::Options::=--force-unsafe-io $PKGS; then
+              echo "::endgroup::"; mcs --version; makensis -VERSION; exit 0
             fi
-            echo "Install attempt $attempt failed, retrying..."; sleep 10
+            echo "::endgroup::"; echo "Install attempt $attempt failed, retrying..."; sleep 5
           done
           exit 1
 
