@@ -93,7 +93,7 @@ namespace CarDealFinder
                     return J(new Dictionary<string, object> { {"queued", reason == null}, {"reason", reason} });
                 }
                 case "POST /api/login":
-                    w.Enqueue("login");
+                    UiWindow.StartLogin();
                     return J(new Dictionary<string, object> { {"ok", true} });
                 case "POST /api/login_done":
                     w.Enqueue("login_done");

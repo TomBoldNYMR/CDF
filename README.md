@@ -9,7 +9,10 @@ You don't need to install anything. The app runs on the .NET Framework that come
 1. Open the [latest release](../../releases/latest) and download **CarDealFinder-Setup.exe**.
 2. Run it. Windows may say "Windows protected your PC", because the app isn't signed. Click **More info**, then **Run anyway**. You'll only see this the first time; updates install without it.
 3. Choose whether you want a desktop shortcut and whether it should start with Windows, then click **Install**.
-4. Open Car Deal Finder. Click **Log in to Facebook** and an Edge window opens. Log in there, then close that window. You only do this once.
+4. Open Car Deal Finder and click **Log in to Facebook**. Facebook's login page opens right inside the app, with a Car Deal Finder bar at the bottom. Log in as normal, including any security code. Once you're in, you go straight back to your tracker and the first check starts. You only do this once.
+   - Click **Cancel** on the bar to go back without logging in.
+   - Your login is kept on your PC, in the app's own Edge profile. The app never sees or stores your password.
+   - If Facebook ever logs you out, the **Log in to Facebook** banner comes back.
 
 The app installs just for you, so no administrator password is needed. To remove it, go to **Settings → Apps → Installed apps → Car Deal Finder → Uninstall**.
 

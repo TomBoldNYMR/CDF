@@ -74,6 +74,35 @@ namespace CarDealFinder
             if (b != null) b.Kill();
         }
 
+        /// <summary>Copy the login made in the app window into this (background) browser's profile.</summary>
+        public void ImportCookies(List<Dictionary<string, object>> cookies)
+        {
+            Open(true);
+            double keepUntil = Time.Now() + 60 * 86400;
+            var list = new List<Dictionary<string, object>>();
+            foreach (var c in cookies)
+            {
+                var p = new Dictionary<string, object>();
+                foreach (var k in new[] { "name", "value", "domain", "path", "secure", "httpOnly", "sameSite", "priority" })
+                    if (c.ContainsKey(k) && c[k] != null) p[k] = c[k];
+                bool session = c.ContainsKey("session") && c["session"] is bool && (bool)c["session"];
+                double exp = c.ContainsKey("expires") ? Json.Dbl(c["expires"], -1) : -1;
+                p["expires"] = session || exp <= 0 ? keepUntil : exp;   // keep the login after the browser closes
+                list.Add(p);
+            }
+            b.Send("Network.setCookies", new Dictionary<string, object> { { "cookies", list } });
+            Thread.Sleep(1500);
+            Close();   // closing politely writes the cookies to disk
+        }
+
+        public int CookieCount(string url)
+        {
+            Open(true);
+            var n = Json.Arr(b.Send("Network.getCookies", new Dictionary<string, object> { { "urls", new List<string> { url } } })["cookies"]).Count;
+            Close();
+            return n;
+        }
+
         public bool IsLoggedIn()
         {
             b.Navigate(Parsing.FB + "/marketplace/");
@@ -163,6 +192,17 @@ namespace CarDealFinder
 
         public void Enqueue(string cmd) { q.Add(cmd); }
 
+        List<Dictionary<string, object>> pendingCookies;
+
+        /// <summary>Called by the app window once you've logged in to Facebook there.</summary>
+        public void ImportLogin(List<Dictionary<string, object>> cookies)
+        {
+            pendingCookies = cookies;
+            NeedsLogin = false;
+            State = "running"; Message = "";
+            q.Add("import_login");
+        }
+
         /// <summary>Check frequency changed: work out the next check from the last one.</summary>
         public void Reschedule()
         {
@@ -229,6 +269,21 @@ namespace CarDealFinder
                     if (cmd == "noop") continue;
                     if (cmd == "refresh") Refresh();
                     else if (cmd == "login") LoginFlow();
+                    else if (cmd == "import_login")
+                    {
+                        var c = pendingCookies; pendingCookies = null;
+                        if (c == null) continue;
+                        Say("Saving your Facebook login…");
+                        scraper.ImportCookies(c);
+                        if (Environment.GetEnvironmentVariable("CDF_LOGIN_URL") != null)
+                        {   // test mode: prove the login survived a browser restart
+                            Log.Write("Login test: background browser now has " +
+                                      scraper.CookieCount(new Uri(Environment.GetEnvironmentVariable("CDF_LOGIN_URL")).GetLeftPart(UriPartial.Authority) + "/") + " cookies");
+                            State = "idle";
+                            continue;
+                        }
+                        Refresh();
+                    }
                 }
                 catch (Exception e)
                 {

@@ -668,8 +668,8 @@ async function poll(){
   else t = "Not checked yet";
   $("#statusTxt").textContent = t;
   const b = $("#banner");
-  if (st.needs_login) b.innerHTML = `<div class="banner"><p><b>Log in to Facebook once.</b> An Edge window will open. Log in there, then close that window (or click the second button).</p>
-      <button class="primary" onclick="api('/api/login',{})">Log in to Facebook</button><button onclick="api('/api/login_done',{})">I've logged in</button></div>`;
+  if (st.needs_login) b.innerHTML = `<div class="banner"><p><b>Log in to Facebook once.</b> Facebook's login page opens right here. Once you're in, you come straight back and the first check starts.</p>
+      <button class="primary" onclick="api('/api/login',{})">Log in to Facebook</button></div>`;
   else if (st.state === "login") b.innerHTML = `<div class="banner"><p>${esc(st.message)}</p><button class="primary" onclick="api('/api/login_done',{})">I've logged in</button></div>`;
   else if (st.state === "error") b.innerHTML = `<div class="banner bad"><p><b>Last check failed:</b> ${esc(st.message)}</p><button onclick="refreshNow(true)">Try again</button></div>`;
   else if (st.update && st.update.available) {

@@ -76,6 +76,7 @@ namespace CarDealFinder
                 Updater.StartBackgroundChecks();
 
             if (a.Contains("--uitest")) return Tests.UiTest();
+            if (a.Contains("--logintest")) return Tests.LoginTest();
             noGuiMode = noGui;
             if (noGui) { Thread.Sleep(Timeout.Infinite); return 0; }
 
@@ -175,9 +176,129 @@ namespace CarDealFinder
             }
         }
 
+        static volatile bool loginActive;
+        public static volatile int LastImportedCookies;
+
+        // A slim Car Deal Finder bar shown at the bottom of Facebook's pages during login.
+        // Built with DOM calls (no innerHTML) so it works under Facebook's security rules.
+        const string LoginBarJs = @"(() => {
+  if (!/(^|\.)facebook\.com$/.test(location.hostname) && !window.__cdfLoginTest) return;
+  const add = () => {
+    if (!document.body || document.getElementById('__cdf_bar')) return;
+    const bar = document.createElement('div');
+    bar.id = '__cdf_bar';
+    bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483647;display:flex;align-items:center;gap:14px;' +
+      'padding:10px 18px;background:#161920;color:#e8eaef;font:14px system-ui,Segoe UI,sans-serif;border-top:1px solid #272c36;' +
+      'box-shadow:0 -6px 24px rgba(0,0,0,.35)';
+    const name = document.createElement('b'); name.textContent = 'Car Deal Finder'; name.style.color = '#34c793';
+    const msg = document.createElement('span'); msg.style.flex = '1';
+    msg.textContent = 'Log in to Facebook here. You’ll go back to your tracker automatically once you’re in.';
+    const btn = document.createElement('button'); btn.textContent = 'Cancel';
+    btn.style.cssText = 'font:inherit;padding:6px 14px;border-radius:8px;border:1px solid #3a414e;background:#1d212a;color:#e8eaef;cursor:pointer';
+    btn.onclick = () => { window.__cdfCancel = true; msg.textContent = 'Going back…'; };
+    bar.append(name, msg, btn);
+    document.body.appendChild(bar);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add); else add();
+  setInterval(add, 1500);
+})()";
+
+        static string LoginUrl
+        {
+            get
+            {
+                var t = Environment.GetEnvironmentVariable("CDF_LOGIN_URL");   // for testing
+                return !string.IsNullOrEmpty(t) ? t
+                    : "https://www.facebook.com/login/?next=" + Uri.EscapeDataString("https://www.facebook.com/marketplace/");
+            }
+        }
+
+        /// <summary>
+        /// Show Facebook's login page inside the app window. When the login cookies appear,
+        /// hand them to the background checker and go back to the dashboard.
+        /// </summary>
+        public static void StartLogin()
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                if (loginActive) return;
+                if (!IsOpen && !OpenNow()) { App.Worker.Enqueue("login"); return; }   // fall back to a separate Edge window
+                loginActive = true;
+                var browser = b;
+                string scriptId = null;
+                bool ok = false;
+                var origin = new Uri(LoginUrl).GetLeftPart(UriPartial.Authority) + "/";
+                try
+                {
+                    App.Worker.State = "login";
+                    App.Worker.Message = "Logging in to Facebook in the app window…";
+                    var testFlag = Environment.GetEnvironmentVariable("CDF_LOGIN_URL") != null ? "window.__cdfLoginTest=true;" : "";
+                    browser.Send("Page.enable");
+                    // Facebook's pages must not see the app's bridge at all while you log in.
+                    try { browser.Send("Runtime.removeBinding", new Dictionary<string, object> { { "name", "cdfApi" } }); } catch { }
+                    var r = browser.Send("Page.addScriptToEvaluateOnNewDocument",
+                                         new Dictionary<string, object> { { "source", testFlag + LoginBarJs } });
+                    scriptId = r.ContainsKey("identifier") ? r["identifier"] as string : null;
+                    browser.Send("Page.navigate", new Dictionary<string, object> { { "url", LoginUrl } });
+
+                    var sw = Stopwatch.StartNew();
+                    while (sw.Elapsed.TotalMinutes < 20)
+                    {
+                        Thread.Sleep(1500);
+                        if (!browser.Connected) break;                       // window closed
+                        try { if (browser.Eval("!!window.__cdfCancel", 5000) as bool? == true) break; } catch { }
+                        List<object> cookies;
+                        try
+                        {
+                            cookies = Json.Arr(browser.Send("Network.getCookies", new Dictionary<string, object>
+                                { { "urls", new List<string> { origin, "https://www.facebook.com/", "https://m.facebook.com/" } } }, 8000)["cookies"]);
+                        }
+                        catch { continue; }
+                        var names = cookies.Select(Json.Obj).Select(c => c["name"] as string).ToList();
+                        if (names.Contains("c_user") && names.Contains("xs"))
+                        {
+                            Thread.Sleep(2500);   // let Facebook finish setting the rest of its cookies
+                            var all = Json.Arr(browser.Send("Network.getCookies", new Dictionary<string, object>
+                                { { "urls", new List<string> { origin, "https://www.facebook.com/", "https://m.facebook.com/",
+                                                               "https://web.facebook.com/", "https://www.messenger.com/" } } })["cookies"]);
+                            LastImportedCookies = all.Count;
+                            App.Worker.ImportLogin(all.Select(Json.Obj).ToList());
+                            ok = true;
+                            break;
+                        }
+                    }
+                }
+                catch (Exception e) { Log.Write("In-app login failed: " + e); }
+                finally
+                {
+                    try
+                    {
+                        if (browser.Connected)
+                        {
+                            if (scriptId != null)
+                                browser.Send("Page.removeScriptToEvaluateOnNewDocument", new Dictionary<string, object> { { "identifier", scriptId } });
+                            loginActive = false;
+                            try { browser.Send("Runtime.addBinding", new Dictionary<string, object> { { "name", "cdfApi" } }); } catch { }
+                            browser.Send("Page.navigate", new Dictionary<string, object> { { "url", new Uri(pagePath).AbsoluteUri } });
+                        }
+                    }
+                    catch { }
+                    loginActive = false;
+                    if (!ok && App.Worker.State == "login")
+                    {
+                        App.Worker.State = "needs_login";
+                        App.Worker.Message = "Facebook needs you to log in once.";
+                    }
+                }
+            });
+        }
+
         static void OnEvent(string method, Dictionary<string, object> p)
         {
             if (method != "Runtime.bindingCalled" || (p.ContainsKey("name") ? p["name"] as string : "") != "cdfApi") return;
+            // Only the dashboard may talk to the app - never Facebook's pages during login.
+            if (loginActive) return;
+            try { if ((b.Eval("location.protocol", 5000) as string) != "file:") return; } catch { return; }
             var req = Json.Obj(Json.Read(p["payload"] as string));
             var id = Json.Int(req.ContainsKey("id") ? req["id"] : null) ?? 0;
             string resp;
@@ -382,6 +503,32 @@ namespace CarDealFinder
             Thread.Sleep(800);
             Console.WriteLine("all tab: " + b.Eval("document.querySelector('#count').textContent"));
             File.WriteAllBytes(Path.Combine(Path.GetTempPath(), "cdf-ui-all.png"), b.Screenshot());
+            b.Close();
+            return 0;
+        }
+
+        /// <summary>--demo --logintest : in-app login against a mock page (CDF_LOGIN_URL).</summary>
+        public static int LoginTest()
+        {
+            if (!UiWindow.OpenNow()) return 1;
+            var b = UiWindow.Current;
+            b.Send("Emulation.setDeviceMetricsOverride", new Dictionary<string, object> {
+                {"width", 1280}, {"height", 800}, {"deviceScaleFactor", 1}, {"mobile", false} });
+            Thread.Sleep(2500);
+            UiWindow.StartLogin();
+            Thread.Sleep(4000);
+            Console.WriteLine("1. window shows: " + b.Eval("location.href") + " | bar: " + b.Eval("!!document.getElementById('__cdf_bar')"));
+            Console.WriteLine("   Facebook page can't use the app's bridge: " + (b.Eval("typeof window.cdfApi") as string));
+            File.WriteAllBytes(Path.Combine(Path.GetTempPath(), "cdf-login.png"), b.Screenshot());
+            if (Environment.GetEnvironmentVariable("CDF_TEST_CANCEL") == "1") b.Eval("document.querySelector('#__cdf_bar button').click()");
+            else b.Eval("document.getElementById('go').click()");
+            Thread.Sleep(7000);
+            Console.WriteLine("2. after login, window shows: " + b.Eval("location.href"));
+            Thread.Sleep(4000);
+            Console.WriteLine("   dashboard talking to app again: " + b.Eval("document.querySelector('#count').textContent"));
+            Console.WriteLine("3. cookies handed over: " + UiWindow.LastImportedCookies);
+            for (int i = 0; i < 30 && App.Worker.State != "idle"; i++) Thread.Sleep(1000);
+            Thread.Sleep(1000);
             b.Close();
             return 0;
         }
