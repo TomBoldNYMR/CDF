@@ -605,7 +605,7 @@ namespace CarDealFinder
             try
             {
                 scraper.Open(true);
-                var cards = scraper.Search(args[0], 2, new Random(1));
+                var cards = scraper.Search(args[0], 2, new Random(1), new HashSet<string>(), false);
                 Console.WriteLine("cards: " + cards.Count);
                 foreach (var c in cards) Console.WriteLine("  " + Json.Write(c));
                 if (args.Length > 1) Console.WriteLine("detail: " + Json.Write(scraper.Details(args[1])));

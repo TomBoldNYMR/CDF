@@ -32,7 +32,11 @@ namespace CarDealFinder
 
         public bool Exited
         {
-            get { try { return proc == null || proc.HasExited; } catch { return true; } }
+            get
+            {
+                if (attached) return !Connected;
+                try { return proc == null || proc.HasExited; } catch { return true; }
+            }
         }
 
         /// <summary>
@@ -454,9 +458,55 @@ namespace CarDealFinder
 
         public void Navigate(string url)
         {
+            // Mark the current page, then wait until a new page (without the mark) has loaded:
+            // no fixed sleep, so fast pages are used straight away.
+            try { Eval("window.__cdfOld = true", 5000); } catch { }
             Send("Page.navigate", new Dictionary<string, object> { { "url", url } });
-            Thread.Sleep(1200);
-            WaitFor("document.readyState !== 'loading'", 30000);
+            if (!WaitFor("!window.__cdfOld && document.readyState !== 'loading'", 30000))
+                WaitFor("document.readyState !== 'loading'", 5000);
+        }
+
+        /// <summary>
+        /// Don't download photos, videos or fonts in the background browser: the checker only reads text
+        /// and the photo addresses, so pages load much faster. (Your dashboard still shows the photos.)
+        /// </summary>
+        public void BlockHeavyDownloads()
+        {
+            try
+            {
+                Send("Network.enable");
+                Send("Network.setBlockedURLs", new Dictionary<string, object> { { "urls", new List<string> {
+                    "*.jpg*", "*.jpeg*", "*.png*", "*.gif*", "*.webp*", "*.avif*", "*.ico*", "*.svg*",
+                    "*.mp4*", "*.webm*", "*.m4a*", "*.mp3*", "*.woff*", "*.woff2*", "*.ttf*", "*.otf*",
+                    "*fbcdn.net/v/*", "*fbcdn.net/safe_image*", "*/video/*" } } });
+            }
+            catch (Exception e) { Log.Write("Couldn't turn on download blocking: " + e.Message); }
+        }
+
+        bool attached;     // a tab opened inside another Browser's Edge
+        string tabId;
+
+        /// <summary>Open another tab in this same Edge and return a Browser that controls just that tab.</summary>
+        public Browser OpenTab()
+        {
+            var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/json/new?about:blank");
+            req.Method = "PUT"; req.Proxy = null; req.Timeout = 10000;
+            string text;
+            using (var resp = req.GetResponse()) using (var r = new StreamReader(resp.GetResponseStream())) text = r.ReadToEnd();
+            var t = Json.Obj(Json.Read(text));
+            var tab = new Browser { attached = true, port = port, browserWsPath = browserWsPath, Headless = Headless,
+                                    tabId = t["id"] as string, profile = null };
+            tab.ws = Connect(t["webSocketDebuggerUrl"] as string);
+            new Thread(tab.ReceiveLoop) { IsBackground = true, Name = "cdp-tab" }.Start();
+            tab.Send("Page.enable");
+            return tab;
+        }
+
+        void CloseTab()
+        {
+            try { HttpGet("http://127.0.0.1:" + port + "/json/close/" + tabId); } catch { }
+            try { if (ws != null) ws.Dispose(); } catch { }
+            ws = null;
         }
 
         public bool WaitFor(string jsCondition, int timeoutMs)
@@ -481,6 +531,7 @@ namespace CarDealFinder
         /// <summary>Close politely so cookies (your Facebook login) are saved, then make sure it's gone.</summary>
         public void Close()
         {
+            if (attached) { CloseTab(); return; }
             try
             {
                 if (!Exited && port > 0 && browserWsPath != null)

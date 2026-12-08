@@ -32,6 +32,14 @@ This is automatic. Every change committed to `main` is built and published as a 
 - **Bigger version jumps:** put `#minor` in the commit message for 1.1.0, or `#major` for 2.0.0.
 - **A specific number:** if you ever need one, go to **Actions → Build and release → Run workflow** and type it in.
 
+## How fast a check is
+
+A typical check takes about a minute, and cars start appearing on screen within seconds. These settings help:
+- **Results show as they're found.** Cars appear in the Live tracker as soon as the search pages are read. Details such as how long a car has been listed, faults and keywords fill in after that.
+- **Several listings at once:** listings are read in up to 4 tabs at a time. The default is 3; change it under **Advanced → Listings read at once**.
+- **No photos or videos in the background:** the hidden browser skips them, which makes pages much quicker. Your dashboard still shows the photos.
+- **Smart scrolling:** results pages are only scrolled until the app reaches cars it already knows from the last check, or the results run out.
+
 ## Live tracker
 
 The app opens on the **Live tracker** tab. It lists every car that matches everything you've set and updates on its own whenever a check finishes:

@@ -272,6 +272,8 @@
       <input type="number" id="scrolls" min="1" max="40">
       <label class="f">Listings to open per refresh (to read descriptions)</label>
       <input type="number" id="detail_limit" min="0" max="200">
+      <label class="f">Listings read at once (tabs, 1–4)</label>
+      <input type="number" id="parallel_tabs" min="1" max="4">
       <label class="chk"><input type="checkbox" id="headless"> Run browser hidden</label>
       <label class="chk"><input type="checkbox" id="autoUpdate"> Install updates automatically</label>
       <button style="width:100%;margin-top:6px" id="checkUpdBtn">Check for updates</button>
@@ -383,7 +385,7 @@ function fillForm(){
   $("#locationCustom").value = known ? "" : S.location;
   toggleCustom();
   $("#radius").value = String(S.radius_miles || 500);
-  for (const k of ["min_price","max_price","min_mileage","max_mileage","min_year","max_year","scrolls","detail_limit"])
+  for (const k of ["min_price","max_price","min_mileage","max_mileage","min_year","max_year","scrolls","detail_limit","parallel_tabs"])
     $("#"+k).value = S[k] ?? "";
   $("#headless").checked = !!S.headless;
   $("#autoUpdate").checked = S.auto_update !== false;
@@ -445,7 +447,8 @@ function readForm(){
     min_year: num("min_year"), max_year: num("max_year"),
     transmission: getSeg("transmission"), fuel: getSeg("fuel"),
     makes: S.makes, models,
-    scrolls: num("scrolls") || 8, detail_limit: num("detail_limit") ?? 40, headless: $("#headless").checked,
+    scrolls: num("scrolls") || 8, detail_limit: num("detail_limit") ?? 40,
+    parallel_tabs: Math.max(1, Math.min(4, num("parallel_tabs") || 3)), headless: $("#headless").checked,
     view: readView(),
   };
 }
@@ -685,13 +688,20 @@ async function poll(){
       : st.update.last_checked ? "Last checked " + ago(st.update.last_checked) + ". You have v" + st.update.current + "." : "";
   const id = st.last && st.last.id;
   if (id && id !== lastRefreshId) {
-    const prevId = lastRefreshId; lastRefreshId = id;
+    const prevId = lastRefreshId; lastRefreshId = id; lastDataVersion = st.data_version;
     await loadListings();
     if (prevId !== null) alertNew(st.last.started);
+  } else if (st.data_version !== undefined && st.data_version !== lastDataVersion) {
+    // A check is still running but has saved more cars: show them now.
+    lastDataVersion = st.data_version;
+    await loadListings();
   } else if (VIEW === "live") {
     updateLiveStats();
   }
+  schedulePoll(st.state === "running" ? 3000 : 10000);
 }
+let lastDataVersion = null, pollTimer = null;
+function schedulePoll(ms){ clearTimeout(pollTimer); pollTimer = setTimeout(poll, ms); }
 function alertNew(since){
   const v = readView();
   const fresh = LISTINGS.filter(r => !r.hidden && r.first_seen >= since - 1 && matches(r, v));
@@ -706,7 +716,7 @@ function alertNew(since){
 async function refreshNow(force){
   const r = await api("/api/refresh" + (force ? "?force=1" : ""), {});
   if (!r.queued && force && r.reason !== "recent") $("#statusTxt").textContent = "Already busy…";
-  setTimeout(poll, 500);
+  schedulePoll(500);
 }
 function updateNotifyBtn(){
   const on = localStorageGet("alerts") !== "off";
@@ -764,7 +774,7 @@ window.addEventListener("beforeunload", () => localStorageSet("lastVisit", Date.
   await loadListings();
   await poll();
   refreshNow(false);        // opening the dashboard refreshes (unless checked in the last 10 min)
-  setInterval(poll, 10000);
+  schedulePoll(3000);
   setInterval(tick, 1000);
 })();
 </script>

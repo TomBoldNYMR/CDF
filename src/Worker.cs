@@ -54,6 +54,24 @@ namespace CarDealFinder
             Close();
             b = new Browser();
             b.Launch(profileDir, headless, "about:blank");
+            b.BlockHeavyDownloads();
+        }
+
+        public class NeedsLoginException : Exception
+        {
+            public NeedsLoginException() : base("Facebook needs you to log in.") { }
+        }
+
+        const string IdsJs = @"(() => { const s = new Set(); document.querySelectorAll('a[href*=""/marketplace/item/""]').forEach(a => {
+  const m = a.href.match(/\/marketplace\/item\/(\d+)/); if (m) s.add(m[1]); }); return [...s]; })()";
+
+        static List<string> Ids(Browser page) { return Json.Strings(page.Eval(IdsJs)); }
+
+        bool LoginWall(Browser page)
+        {
+            var href = (page.Eval("location.href") as string) ?? "";
+            if (href.Contains("/login") || href.Contains("checkpoint")) return true;
+            return page.Eval("!!document.querySelector('input[name=\"pass\"]')") as bool? == true;
         }
 
         public void OpenLoginWindow()
@@ -113,10 +131,18 @@ namespace CarDealFinder
             return !(b.Eval("!!document.querySelector('input[name=\"pass\"]')") as bool? ?? false);
         }
 
-        public List<Card> Search(string url, int scrolls, Random rnd)
+        /// <summary>
+        /// Read a results page. Scrolls only as far as needed: it waits for each new batch of cars to appear
+        /// (instead of a fixed time) and stops when the results run out or, for newest-first searches,
+        /// when it reaches cars it already knows from earlier checks.
+        /// </summary>
+        public List<Card> Search(string url, int maxScrolls, Random rnd, HashSet<string> known, bool stopAtKnown)
         {
             b.Navigate(url);
-            if (!b.WaitFor("document.querySelector('a[href*=\"/marketplace/item/\"]')", 20000))
+            bool ready = b.WaitFor("document.querySelector('a[href*=\"/marketplace/item/\"]') || " +
+                                   "document.querySelector('input[name=\"pass\"]') || /\\/login|checkpoint/.test(location.href)", 20000);
+            if (LoginWall(b)) throw new NeedsLoginException();
+            if (!ready)
             {
                 Log.Write("No listings appeared on " + url);
                 try
@@ -130,10 +156,21 @@ namespace CarDealFinder
                 return new List<Card>();
             }
             b.Eval(DismissJs);
-            for (int i = 0; i < scrolls; i++)
+            var seen = new HashSet<string>(Ids(b));
+            int stalls = 0;
+            for (int i = 0; i < maxScrolls; i++)
             {
                 b.Eval("window.scrollBy(0, " + rnd.Next(2500, 4000) + ")");
-                Thread.Sleep(rnd.Next(1400, 2800));
+                // wait for the next batch to appear (up to ~3s), then a short human-like pause
+                var sw = Stopwatch.StartNew();
+                List<string> now;
+                do { Thread.Sleep(200); now = Ids(b); } while (now.Count <= seen.Count && sw.ElapsedMilliseconds < 3000);
+                var fresh = now.Where(x => !seen.Contains(x)).ToList();
+                foreach (var x in fresh) seen.Add(x);
+                if (fresh.Count == 0) { if (++stalls >= 2) break; }   // results ran out
+                else stalls = 0;
+                if (stopAtKnown && fresh.Count >= 6 && fresh.All(known.Contains)) break;   // caught up with last check
+                Thread.Sleep(rnd.Next(300, 800));
             }
             var cards = new List<Card>();
             foreach (var o in Json.Arr(b.Eval(CardsJs)))
@@ -149,14 +186,47 @@ namespace CarDealFinder
             return cards;
         }
 
-        public Detail Details(string url)
+        public Detail Details(string url) { return DetailsOn(b, url); }
+
+        Detail DetailsOn(Browser page, string url)
         {
-            b.Navigate(url);
-            b.WaitFor("/Seller's description|About this vehicle|Listed /.test(document.body.innerText)", 12000);
-            b.Eval(DismissJs);
-            try { if (b.Eval(SeeMoreJs) as bool? == true) Thread.Sleep(500); } catch { }
-            var text = b.Eval("(document.querySelector('div[role=\"main\"]') || document.body).innerText") as string;
+            page.Navigate(url);
+            page.WaitFor("/Seller's description|About this vehicle|Listed /.test(document.body.innerText)", 12000);
+            page.Eval(DismissJs);
+            try { if (page.Eval(SeeMoreJs) as bool? == true) Thread.Sleep(400); } catch { }
+            var text = page.Eval("(document.querySelector('div[role=\"main\"]') || document.body).innerText") as string;
             return Parsing.ParseDetail(text);
+        }
+
+        /// <summary>Read several listings at once, each in its own tab of the same (hidden) Edge.</summary>
+        public void DetailsMany(List<Listing> items, int tabs, Action<Listing, Detail> done, Action<int> progress)
+        {
+            if (items.Count == 0) return;
+            tabs = Math.Max(1, Math.Min(tabs, Math.Min(4, items.Count)));
+            var pages = new List<Browser> { b };
+            for (int i = 1; i < tabs; i++)
+            {
+                try { var t = b.OpenTab(); t.BlockHeavyDownloads(); pages.Add(t); }
+                catch (Exception e) { Log.Write("Couldn't open an extra tab: " + e.Message); break; }
+            }
+            var queue = new System.Collections.Concurrent.ConcurrentQueue<Listing>(items);
+            int finished = 0;
+            var threads = pages.Select((page, n) => new Thread(() =>
+            {
+                var r = new Random(Environment.TickCount + n * 7919);
+                if (n > 0) Thread.Sleep(r.Next(300, 900) * n);   // don't open them all at the same instant
+                Listing item;
+                while (queue.TryDequeue(out item))
+                {
+                    try { done(item, DetailsOn(page, item.url)); }
+                    catch (Exception e) { Log.Write("Couldn't read " + item.url + ": " + e.Message); }
+                    progress(Interlocked.Increment(ref finished));
+                    Thread.Sleep(r.Next(800, 2000));
+                }
+            }) { IsBackground = true }).ToList();
+            threads.ForEach(t => t.Start());
+            threads.ForEach(t => t.Join());
+            foreach (var p in pages.Skip(1)) { try { p.Close(); } catch { } }
         }
     }
 
@@ -171,6 +241,7 @@ namespace CarDealFinder
 
         public volatile string State = "idle", Message = "", Progress = "";
         public volatile bool NeedsLogin;
+        public volatile int DataVersion;
         public double NextAuto;
         public readonly bool Demo;
 
@@ -350,21 +421,29 @@ namespace CarDealFinder
 
             Say("Starting browser…");
             scraper.Open(Settings.Bool(s, "headless", true));
-            Say("Checking Facebook login…");
-            if (!scraper.IsLoggedIn())
-            {
-                scraper.Close();
-                NeedsLogin = true;
-                State = "needs_login";
-                Message = "Facebook needs you to log in once.";
-                return;
-            }
             int found = 0;
             var newIds = new List<string>();
+            var known = new HashSet<string>(store.All(30).Select(l => l.id));
+            bool first = true;
             foreach (var u in Parsing.BuildSearchUrls(s))
             {
-                Say("Searching: " + u.Key);
-                var cards = scraper.Search(u.Value, Settings.Int(s, "scrolls") ?? 8, rnd);
+                if (!first) Thread.Sleep(rnd.Next(1000, 2500));
+                first = false;
+                Say("Searching: " + u.Key + (found > 0 ? " (" + found + " listings so far)" : ""));
+                List<Card> cards;
+                try
+                {
+                    cards = scraper.Search(u.Value, Settings.Int(s, "scrolls") ?? 8, rnd, known,
+                                           stopAtKnown: u.Key != "Cheapest first");
+                }
+                catch (Scraper.NeedsLoginException)
+                {
+                    scraper.Close();
+                    NeedsLogin = true;
+                    State = "needs_login";
+                    Message = "Facebook needs you to log in once.";
+                    return;
+                }
                 double now = Time.Now();
                 foreach (var c in cards)
                 {
@@ -372,24 +451,18 @@ namespace CarDealFinder
                     if (store.Upsert(c, u.Key, now)) newIds.Add(c.id);
                 }
                 store.Commit();
+                DataVersion++;          // the dashboard shows these straight away
                 MarkResults();
-                Thread.Sleep(rnd.Next(2000, 5000));
             }
+            try { UpdateTopPicks(); } catch { }
 
-            // Read descriptions of new listings that match the search, for fault and keyword matching.
+            // Read descriptions of new matching listings, and re-check tracked cars (still for sale? price
+            // dropped? how long listed?) - several at once, in separate tabs.
             int limit = Settings.Int(s, "detail_limit") ?? 40;
+            int tabs = Settings.Int(s, "parallel_tabs") ?? 3;
             var todo = newIds.Select(store.Get)
                              .Where(l => l != null && !l.details_done && Deals.PassesSearchFilters(l, s))
                              .Take(limit).ToList();
-            for (int i = 0; i < todo.Count; i++)
-            {
-                Say("Reading listing " + (i + 1) + "/" + todo.Count);
-                try { store.SaveDetails(todo[i].id, scraper.Details(todo[i].url)); }
-                catch (Exception e) { Log.Write("Couldn't read " + todo[i].url + ": " + e.Message); }
-                if (i % 5 == 4) store.Commit();
-                Thread.Sleep(rnd.Next(2000, 5000));
-            }
-            // Re-check cars already being tracked: is it still for sale, has the price dropped, how long listed?
             int recheckLimit = Settings.Int(s, "recheck_limit") ?? 10;
             double cutoff = Time.Now() - 20 * 3600;
             var newSet = new HashSet<string>(newIds);
@@ -399,14 +472,18 @@ namespace CarDealFinder
                 .OrderByDescending(l => l.starred)
                 .ThenBy(l => l.listed_at ?? l.first_seen)
                 .Take(recheckLimit).ToList();
-            for (int i = 0; i < stale.Count; i++)
-            {
-                Say("Re-checking tracked car " + (i + 1) + "/" + stale.Count);
-                try { store.SaveDetails(stale[i].id, scraper.Details(stale[i].url)); }
-                catch (Exception e) { Log.Write("Couldn't re-check " + stale[i].url + ": " + e.Message); }
-                Thread.Sleep(rnd.Next(2000, 5000));
-            }
+            var work = todo.Concat(stale).ToList();
+            int saved = 0;
+            scraper.DetailsMany(work, tabs,
+                (l, d) =>
+                {
+                    store.SaveDetails(l.id, d);
+                    if (Interlocked.Increment(ref saved) % 5 == 0) { store.Commit(); DataVersion++; }
+                },
+                n => Say("Reading listings " + n + "/" + work.Count +
+                         (todo.Count > 0 && stale.Count > 0 ? " (" + todo.Count + " new, " + stale.Count + " re-checks)" : "")));
             store.Commit();
+            DataVersion++;
 
             scraper.Close();
             store.LogRefresh(started, found, newIds.Count, "");

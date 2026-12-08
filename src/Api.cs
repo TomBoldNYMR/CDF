@@ -84,7 +84,7 @@ namespace CarDealFinder
                             {"finished", last.finished}, {"found", last.found}, {"new", last.@new}, {"note", last.note} };
                     return J(new Dictionary<string, object> { {"state", w.State}, {"message", w.Message},
                         {"progress", w.Progress}, {"needs_login", w.NeedsLogin}, {"last", lastObj}, {"next_auto", w.NextAuto},
-                        {"refresh_minutes", Worker.RefreshEveryMin}, {"now", Time.Now()}, {"update", Updater.StatusObj()} });
+                        {"refresh_minutes", Worker.RefreshEveryMin}, {"now", Time.Now()}, {"data_version", w.DataVersion}, {"update", Updater.StatusObj()} });
                 }
                 case "POST /api/refresh":
                 {
