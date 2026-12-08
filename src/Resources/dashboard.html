@@ -265,6 +265,24 @@
     </div>
   </details>
 
+  <details class="sec" open>
+    <summary>Account safety</summary>
+    <div class="sec-body">
+      <p class="hint">How the app uses Facebook. It checks at random times, takes the odd break, scrolls and reads like a person, and stops for the day at a page limit.</p>
+      <label class="f">Browsing style</label>
+      <div class="seg" id="browsingStyle">
+        <label><input type="radio" name="bs" value="careful">Careful</label>
+        <label><input type="radio" name="bs" value="balanced">Balanced</label>
+        <label><input type="radio" name="bs" value="fast">Fast</label>
+      </div>
+      <p class="hint" id="styleHint"></p>
+      <label class="f">Active hours (no automatic checks outside these)</label>
+      <div class="row2"><input type="time" id="activeFrom"><input type="time" id="activeTo"></div>
+      <p class="hint">Opening the app or clicking Refresh now still checks straight away.</p>
+      <p class="hint" id="pagesHint"></p>
+    </div>
+  </details>
+
   <details class="sec">
     <summary>Advanced</summary>
     <div class="sec-body">
@@ -272,7 +290,7 @@
       <input type="number" id="scrolls" min="1" max="40">
       <label class="f">Listings to open per refresh (to read descriptions)</label>
       <input type="number" id="detail_limit" min="0" max="200">
-      <label class="f">Listings read at once (tabs, 1–4)</label>
+      <label class="f">Listings read at once in Fast style (tabs, 1–4)</label>
       <input type="number" id="parallel_tabs" min="1" max="4">
       <label class="chk"><input type="checkbox" id="headless"> Run browser hidden</label>
       <label class="chk"><input type="checkbox" id="autoUpdate"> Install updates automatically</label>
@@ -331,7 +349,7 @@
         <option value="relaxed">Relaxed</option><option value="off">Off</option>
       </select>
     </label>
-    <label class="live-freq">Check every
+    <label class="live-freq">Check about every
       <select id="refreshMinutes"><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select>
     </label>
   </div>
@@ -404,6 +422,9 @@ function fillForm(){
   $("#minDays").value = v.minDays || "";
   $("#refreshMinutes").value = String(S.refresh_minutes || 60);
   $("#topPicks").value = S.top_picks || "balanced";
+  setSeg("browsingStyle", S.browsing_style || "balanced"); styleHint();
+  $("#activeFrom").value = S.active_from || "07:00";
+  $("#activeTo").value = S.active_to || "23:30";
   setSeg("faultMode", v.faultMode || "ignore");
   $("#goodKw").innerHTML = Object.keys(META.faults.good_keywords).map(k =>
     `<label class="chk"><input type="checkbox" value="${esc(k)}" ${ (v.goodKw||[]).includes(k) ? "checked":""}> ${esc(k)}</label>`).join("");
@@ -662,10 +683,13 @@ function tick(){
   }
   pulse.className = "pulse";
   const secs = Math.max(0, Math.round(st.next_auto - (Date.now()/1000 + CLOCK_SKEW)));
+  const at = new Date((st.next_auto - CLOCK_SKEW) * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
   cd.textContent = Math.floor(secs/60) + ":" + String(secs % 60).padStart(2, "0");
   lbl.textContent = "until next check";
-  sub.textContent = st.last ? `Watching. Last checked ${ago(st.last.finished)}, ${st.last.found} listings looked at, ${st.last.new} new.`
-                            : "Every car that matches everything you've set, updated automatically.";
+  const nextTxt = ` Next check around ${at}${st.next_note ? " (" + st.next_note + ")" : ""}.`;
+  sub.textContent = (st.last ? `Watching. Last checked ${ago(st.last.finished)}, ${st.last.found} listings looked at, ${st.last.new} new.`
+                             : "Every car that matches everything you've set, updated automatically.") + nextTxt;
+  if (secs > 5400) { const hh = Math.floor(secs/3600), mm = Math.floor(secs % 3600 / 60); cd.textContent = hh + "h " + mm + "m"; }
 }
 async function loadListings(){ LISTINGS = (await api("/api/listings")).listings; render(); }
 async function mark(id, field, value){ await api("/api/mark", {id, field, value}); const r = LISTINGS.find(x => x.id === id); if (r) r[field] = value; render(); }
@@ -675,6 +699,7 @@ async function poll(){
   let st; try { st = await api("/api/status"); } catch(e){ $("#statusTxt").textContent = "Lost connection to Car Deal Finder. Close this window and open the app again."; $("#dot").className = "dot error"; return; }
   $("#dot").className = "dot " + st.state;
   LAST_ST = st; if (st.now) CLOCK_SKEW = st.now - Date.now()/1000; tick();
+  if (st.page_cap) $("#pagesHint").textContent = `Facebook pages loaded today: ${st.pages_today} of ${st.page_cap}.`;
   let t;
   if (st.state === "running") t = "Checking Marketplace… " + (st.progress || "");
   else if (st.last) t = `Last checked ${ago(st.last.finished)} · ${st.last.new} new of ${st.last.found} seen · next check in ${Math.max(0, Math.round((st.next_auto - (Date.now()/1000 + CLOCK_SKEW))/60))} min`;
@@ -760,6 +785,16 @@ $("#topPicks").onchange = async e => {
   S = (await api("/api/settings", {top_picks: e.target.value})).settings;
   liveSeen = null; await loadListings();
 };
+const STYLE_HINTS = {
+  careful: "1 tab, longer pauses and reading time, up to 300 pages a day. Slowest, lowest risk.",
+  balanced: "2 tabs, natural pauses, up to 600 pages a day. A good mix of speed and safety.",
+  fast: "3 tabs (see Advanced), short pauses, up to 1,200 pages a day. Quickest, highest risk."
+};
+function styleHint(){ const v = getSeg("browsingStyle") || "balanced"; $("#styleHint").textContent = STYLE_HINTS[v]; }
+$("#browsingStyle").addEventListener("change", async () => { styleHint(); S = (await api("/api/settings", {browsing_style: getSeg("browsingStyle")})).settings; poll(); });
+for (const id of ["#activeFrom", "#activeTo"]) $(id).addEventListener("change", async () => {
+  S = (await api("/api/settings", {active_from: $("#activeFrom").value || "07:00", active_to: $("#activeTo").value || "23:30"})).settings; poll();
+});
 async function diagnose(){
   const el = $("#diagHint"); if (el) el.textContent = "Testing Facebook reading… (about 30 seconds)";
   const r = await api("/api/diagnose", {});

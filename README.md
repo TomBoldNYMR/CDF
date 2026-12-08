@@ -40,6 +40,23 @@ A typical check takes about a minute, and cars start appearing on screen within 
 - **No photos or videos in the background:** the hidden browser skips them, which makes pages much quicker. Your dashboard still shows the photos.
 - **Smart scrolling:** results pages are only scrolled until the app reaches cars it already knows from the last check, or the results run out.
 
+## Account safety: browsing like a person
+
+To keep the risk to your Facebook account low, the app behaves like someone checking Marketplace now and then:
+
+- **Random times:** "about every hour" means roughly every 40–80 minutes, at random minutes, never exactly on the hour. Now and then it skips a check, like someone who got busy.
+- **Active hours:** there are no automatic checks overnight. The default is 7:00 to 23:30; change it under **Account safety**. Opening the app or clicking **Refresh now** still checks straight away.
+- **Human browsing:** it scrolls with mouse-wheel movements at random spots, spends time reading each listing and scrolls through it, and pauses naturally: mostly short, occasionally longer. Sometimes it opens the Marketplace home page first, shuffles the order of its searches, and doesn't run every search every time.
+- **A daily limit:** once it has loaded the day's limit of Facebook pages, it stops until the next morning. You can see today's count under **Account safety**.
+
+**Browsing style** (under Account safety):
+
+| Style | Tabs | Pages per day | A typical check |
+|---|---|---|---|
+| Careful | 1 | 300 | about 8 minutes, lowest risk |
+| Balanced (default) | 2 | 600 | about 3–4 minutes |
+| Fast | 3 (see Advanced) | 1,200 | about 2 minutes |
+
 ## When things go wrong
 
 The app is built to cope on its own:

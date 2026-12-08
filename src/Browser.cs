@@ -473,6 +473,7 @@ namespace CarDealFinder
             // Mark the current page, then wait until a new page (without the mark) has loaded:
             // no fixed sleep, so fast pages are used straight away.
             try { Eval("window.__cdfOld = true", 5000); } catch { }
+            if (!url.StartsWith("about:")) PageBudget.Add();
             var nav = Send("Page.navigate", new Dictionary<string, object> { { "url", url } });
             var err = nav.ContainsKey("errorText") ? nav["errorText"] as string : null;
             if (!string.IsNullOrEmpty(err))
@@ -482,6 +483,29 @@ namespace CarDealFinder
             }
             if (!WaitFor("!window.__cdfOld && document.readyState !== 'loading'", 30000))
                 WaitFor("document.readyState !== 'loading'", 5000);
+        }
+
+        /// <summary>
+        /// Scroll like a person with a mouse: move the pointer somewhere on the page, then a few wheel
+        /// "notches" with tiny gaps. Falls back to a plain scroll if the browser refuses.
+        /// </summary>
+        public void HumanScroll(Human h, int totalPixels)
+        {
+            try
+            {
+                int x = h.Next(200, 1000), y = h.Next(150, 750);
+                Send("Input.dispatchMouseEvent", new Dictionary<string, object> { {"type", "mouseMoved"}, {"x", x}, {"y", y} }, 5000);
+                int done = 0;
+                while (done < totalPixels)
+                {
+                    int notch = h.Next(100, 360);
+                    Send("Input.dispatchMouseEvent", new Dictionary<string, object> {
+                        {"type", "mouseWheel"}, {"x", x + h.Next(-8, 9)}, {"y", y + h.Next(-6, 7)}, {"deltaX", 0}, {"deltaY", notch} }, 5000);
+                    done += notch;
+                    Thread.Sleep(h.Next(25, 110));
+                }
+            }
+            catch { try { Eval("window.scrollBy(0, " + totalPixels + ")", 5000); } catch { } }
         }
 
         /// <summary>

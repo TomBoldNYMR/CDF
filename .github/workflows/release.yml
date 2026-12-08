@@ -156,7 +156,7 @@ jobs:
             Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Out-Null
           }
           Run-Test "selftest"  @("--selftest") @{} 120
-          Run-Test "fullcheck" @("--benchtest", "--nogui") @{ CDF_FB_BASE = "http://127.0.0.1:8900" } 600
+          Run-Test "fullcheck" @("--benchtest", "--nogui") @{ CDF_FB_BASE = "http://127.0.0.1:8900" } 1200
           Run-Test "dashboard" @("--demo", "--uitest") @{ CDF_HEADLESS_UI = "1" } 300
           Run-Test "login"     @("--demo", "--logintest") @{ CDF_HEADLESS_UI = "1"; CDF_LOGIN_URL = "http://127.0.0.1:8900/login.html" } 300
           if ($failed.Count -gt 0) { Write-Host "::error::Windows tests failed: $($failed -join ', ')"; exit 1 }

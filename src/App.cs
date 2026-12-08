@@ -71,6 +71,7 @@ namespace CarDealFinder
             Directory.CreateDirectory(DataDir);
             Log.FilePath = Path.Combine(DataDir, "log.txt");
             Settings.FilePath = Path.Combine(DataDir, demo ? "settings-demo.json" : "settings.json");
+            PageBudget.FilePath = Path.Combine(DataDir, demo ? "pages-today-demo.txt" : "pages-today.txt");
             try
             {
                 Res.ExtractDataFiles(DataDir);
@@ -563,6 +564,39 @@ namespace CarDealFinder
             vs["view"] = new Dictionary<string, object> { {"faultMode", "hide"} };
             var faulty = car(30, 9, 1, 0, false); faulty["faults"] = new List<string> { "Gearbox" };
             check(!Deals.MatchesView(faulty, vs) && Deals.MatchesView(car(30, 9, 1, 0, false), vs), "filters respected (hide faulty)");
+            // ---- human-like scheduling ----
+            var hs = Settings.Defaults(); hs["browsing_style"] = "balanced";
+            var hb = Human.For(hs);
+            var from7 = new TimeSpan(7, 0, 0); var to2330 = new TimeSpan(23, 30, 0);
+            var noon = new DateTime(2026, 12, 9, 12, 0, 0);
+            var gaps = new List<double>(); bool onHour = false, quiet = false; int breaks = 0;
+            for (int i = 0; i < 2000; i++)
+            {
+                string note; var n = hb.NextCheck(noon, 60, from7, to2330, out note);
+                gaps.Add((n - noon).TotalMinutes);
+                if (n.Minute == 0 && n.Second < 60 && n.Minute == 0) onHour |= n.Minute == 0;
+                if (!Human.IsActive(n, from7, to2330)) quiet = true;
+                if (note.StartsWith("taking a break")) breaks++;
+            }
+            var normal = gaps.Where(g => g < 80).ToList();
+            Console.WriteLine("     hourly checks from noon: " + normal.Min().ToString("0") + "-" + normal.Max().ToString("0") +
+                              " min apart, breaks " + breaks + "/2000, distinct minutes " + gaps.Select(g => (int)g).Distinct().Count());
+            check(!onHour && !quiet && normal.Min() >= 41 && normal.Max() <= 80 && breaks > 60 && breaks < 220, "random check times (no :00, no quiet hours, ~7% breaks)");
+            bool allMorning = true;
+            for (int i = 0; i < 500; i++)
+            {
+                string note; var n = hb.NextCheck(new DateTime(2026, 12, 9, 23, 0, 0), 60, from7, to2330, out note);
+                if (!(n.Date == new DateTime(2026, 12, 10) && n.TimeOfDay >= new TimeSpan(7, 4, 0) && n.TimeOfDay < new TimeSpan(8, 30, 0))) allMorning = false;
+            }
+            check(allMorning, "late-night check moves to a random time after 7am next morning");
+            check(Human.IsActive(new DateTime(2026,1,1,1,0,0), new TimeSpan(22,0,0), new TimeSpan(6,0,0)) &&
+                  !Human.IsActive(new DateTime(2026,1,1,12,0,0), new TimeSpan(22,0,0), new TimeSpan(6,0,0)) &&
+                  Human.IsActive(new DateTime(2026,1,1,3,0,0), from7, from7), "active hours across midnight / always-on");
+            var pauses = Enumerable.Range(0, 3000).Select(_ => Human.PauseMs(1.5, 5) / 1000.0).OrderBy(p => p).ToList();
+            double med = pauses[1500];
+            Console.WriteLine("     pauses 1.5-5s: min " + pauses[0].ToString("0.0") + " median " + med.ToString("0.0") + " max " + pauses.Last().ToString("0.0"));
+            check(pauses[0] >= 1.5 && med < 3.0 && pauses.Last() <= 12.5, "human-like pauses (mostly short, sometimes long)");
+            check(Human.For(new Dictionary<string, object> { {"browsing_style", "careful"} }).Tabs == 1 && hb.Tabs == 2, "browsing styles");
             Console.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
             return fails == 0 ? 0 : 1;
         }

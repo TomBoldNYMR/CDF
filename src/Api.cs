@@ -49,7 +49,8 @@ namespace CarDealFinder
                 {
                     var patch = BodyObj(r);
                     var saved = Settings.Update(patch);
-                    if (patch.ContainsKey("refresh_minutes")) w.Reschedule();
+                    if (patch.ContainsKey("refresh_minutes") || patch.ContainsKey("active_from") || patch.ContainsKey("active_to") ||
+                        patch.ContainsKey("browsing_style")) w.Reschedule();
                     if (patch.ContainsKey("top_picks") || patch.ContainsKey("view"))
                         System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { w.UpdateTopPicks(); } catch { } });
                     return J(new Dictionary<string, object> { {"ok", true}, {"settings", saved} });
@@ -84,7 +85,8 @@ namespace CarDealFinder
                             {"finished", last.finished}, {"found", last.found}, {"new", last.@new}, {"note", last.note} };
                     return J(new Dictionary<string, object> { {"state", w.State}, {"message", w.Message},
                         {"progress", w.Progress}, {"needs_login", w.NeedsLogin}, {"last", lastObj}, {"next_auto", w.NextAuto},
-                        {"refresh_minutes", Worker.RefreshEveryMin}, {"now", Time.Now()}, {"data_version", w.DataVersion}, {"health", w.Health}, {"update", Updater.StatusObj()} });
+                        {"refresh_minutes", Worker.RefreshEveryMin}, {"now", Time.Now()}, {"data_version", w.DataVersion}, {"health", w.Health}, {"next_note", w.NextNote},
+                        {"pages_today", PageBudget.Used}, {"page_cap", Human.For(Settings.Load()).DailyPageCap}, {"update", Updater.StatusObj()} });
                 }
                 case "POST /api/refresh":
                 {

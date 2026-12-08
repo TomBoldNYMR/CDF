@@ -167,7 +167,7 @@ namespace CarDealFinder
                 {"makes", new List<string>()}, {"models", new Dictionary<string, object>()},
                 {"transmission", "any"}, {"fuel", "any"},
                 {"scrolls", 8}, {"detail_limit", 40}, {"max_keyword_searches", 8},
-                {"headless", true}, {"refresh_minutes", 60}, {"recheck_limit", 10}, {"auto_update", true}, {"top_picks", "balanced"}, {"parallel_tabs", 3},
+                {"headless", true}, {"refresh_minutes", 60}, {"recheck_limit", 10}, {"auto_update", true}, {"top_picks", "balanced"}, {"parallel_tabs", 3}, {"browsing_style", "balanced"}, {"active_from", "07:00"}, {"active_to", "23:30"},
             };
         }
 
