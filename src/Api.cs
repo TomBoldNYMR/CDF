@@ -84,7 +84,7 @@ namespace CarDealFinder
                             {"finished", last.finished}, {"found", last.found}, {"new", last.@new}, {"note", last.note} };
                     return J(new Dictionary<string, object> { {"state", w.State}, {"message", w.Message},
                         {"progress", w.Progress}, {"needs_login", w.NeedsLogin}, {"last", lastObj}, {"next_auto", w.NextAuto},
-                        {"refresh_minutes", Worker.RefreshEveryMin}, {"now", Time.Now()}, {"data_version", w.DataVersion}, {"update", Updater.StatusObj()} });
+                        {"refresh_minutes", Worker.RefreshEveryMin}, {"now", Time.Now()}, {"data_version", w.DataVersion}, {"health", w.Health}, {"update", Updater.StatusObj()} });
                 }
                 case "POST /api/refresh":
                 {
@@ -120,6 +120,13 @@ namespace CarDealFinder
                 case "POST /api/update/install":
                     System.Threading.ThreadPool.QueueUserWorkItem(_ => Updater.Install());
                     return J(new Dictionary<string, object> { {"ok", true} });
+                case "POST /api/diagnose":
+                {
+                    if (w.State == "running" || w.State == "login")
+                        return J(new Dictionary<string, object> { {"queued", false}, {"reason", "A check is running - try again when it finishes."} });
+                    w.Enqueue("diagnose");
+                    return J(new Dictionary<string, object> { {"queued", true} });
+                }
                 case "POST /api/open_data_folder":
                     App.OpenDataFolder();
                     return J(new Dictionary<string, object> { {"ok", true} });

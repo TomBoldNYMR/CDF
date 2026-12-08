@@ -40,6 +40,25 @@ A typical check takes about a minute, and cars start appearing on screen within 
 - **No photos or videos in the background:** the hidden browser skips them, which makes pages much quicker. Your dashboard still shows the photos.
 - **Smart scrolling:** results pages are only scrolled until the app reaches cars it already knows from the last check, or the results run out.
 
+## When things go wrong
+
+The app is built to cope on its own:
+- **Facebook limits your account** ("temporarily blocked", security check): checks pause for 6 hours, then longer if it happens again, and you get a notification.
+- **No internet:** it tries again in 10 minutes, quietly.
+- **A check fails:** it tries again in 10 minutes. A check that hangs is stopped after 15 minutes.
+- **Facebook changes its pages:** a warning appears if prices or listing details stop being read properly.
+- **Power cut while saving:** your listings and settings are restored from an automatic backup.
+- **Create diagnostics report** (Advanced, or the tray menu) does a quick trial read of Facebook and writes a one-page report you can send.
+
+Every release is tested on a real Windows PC with Microsoft Edge before it's published:
+- **Self-tests** of the app's logic.
+- **A full check** against a pretend Marketplace.
+- **The dashboard window.**
+- **The in-app login.**
+- **Installing and uninstalling.**
+
+If any test fails, the release isn't published.
+
 ## Live tracker
 
 The app opens on the **Live tracker** tab. It lists every car that matches everything you've set and updates on its own whenever a check finishes:

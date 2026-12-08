@@ -58,15 +58,17 @@ namespace CarDealFinder
         public Store(string path, Deals deals)
         {
             this.path = path; this.deals = deals;
-            if (File.Exists(path))
+            if (File.Exists(path) || File.Exists(path + ".bak"))
             {
                 try
                 {
-                    var f = Json.Read<StoreFile>(File.ReadAllText(path));
+                    bool fromBackup;
+                    var f = SafeFile.Read(path, t => Json.Read<StoreFile>(t), out fromBackup);
                     foreach (var l in f.listings ?? new List<Listing>()) items[l.id] = l;
                     refreshes.AddRange(f.refreshes ?? new List<RefreshLog>());
+                    if (fromBackup) Log.Write("Saved listings restored from the backup copy");
                 }
-                catch (Exception e) { Log.Write("Couldn't read saved listings, starting fresh: " + e.Message); }
+                catch (Exception e) { Log.Write("Couldn't read saved listings or their backup, starting fresh: " + e.Message); }
             }
         }
 
@@ -76,10 +78,7 @@ namespace CarDealFinder
             foreach (var old in items.Values.Where(l => l.last_seen < cutoff && !l.starred).Select(l => l.id).ToList())
                 items.Remove(old);
             while (refreshes.Count > 200) refreshes.RemoveAt(0);
-            var tmp = path + ".tmp";
-            File.WriteAllText(tmp, Json.Write(new StoreFile { listings = items.Values.ToList(), refreshes = refreshes }));
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(tmp, path);
+            SafeFile.Write(path, Json.Write(new StoreFile { listings = items.Values.ToList(), refreshes = refreshes }));
         }
 
         public bool Upsert(Card c, string foundBy, double now)

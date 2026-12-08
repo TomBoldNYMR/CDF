@@ -24,6 +24,22 @@ namespace CarDealFinder
         [STAThread]
         static int Main(string[] args)
         {
+            // Test output: --out FILE (a windowed app has no console on Windows).
+            int oi = Array.FindIndex(args, x => x.Equals("--out", StringComparison.OrdinalIgnoreCase));
+            if (oi >= 0 && oi + 1 < args.Length)
+            {
+                var sw = new StreamWriter(args[oi + 1], false, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+                Console.SetOut(sw); Console.SetError(sw);
+            }
+            // Crash protection: log anything unexpected instead of the app silently dying.
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write("Unexpected error: " + e.ExceptionObject);
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, e) => { Log.Write("Background error: " + e.Exception); e.SetObserved(); };
+            try
+            {
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += (s, e) => Log.Write("Window error: " + e.Exception);
+            }
+            catch { }
             var a = new HashSet<string>(args.Select(x => x.ToLowerInvariant()));
             if (a.Contains("--selftest")) return Tests.SelfTest();
             if (a.Contains("--updatetest"))
@@ -61,14 +77,21 @@ namespace CarDealFinder
                 Deals = new Deals(Path.Combine(DataDir, "data"));
                 Store = new Store(Path.Combine(DataDir, demo ? "listings-demo.json" : "listings.json"), Deals);
                 Worker = new Worker(Store, DataDir, demo);
+                if (args.Contains("--diagtest"))
+                {
+                    Worker.Run("diagnose");
+                    Console.WriteLine(File.ReadAllText(Worker.LastDiagnostics));
+                    return 0;
+                }
                 if (args.Contains("--benchtest"))
                 {
                     var st = Store.All(30).Count;
                     Worker.BenchRefresh();
-                    Console.WriteLine("BENCH listings stored: before=" + st + " after=" + Store.All(30).Count +
-                                      " with details=" + Store.All(30).Count(l => l.details_done));
+                    var after = Store.All(30).Count; var detailed = Store.All(30).Count(l => l.details_done);
+                    Console.WriteLine("BENCH listings stored: before=" + st + " after=" + after + " with details=" + detailed +
+                                      (Worker.Health != "" ? " HEALTH: " + Worker.Health : ""));
                     Worker.Shutdown();
-                    return 0;
+                    return Worker.State == "idle" && after > 0 && detailed > 0 && Worker.Health == "" ? 0 : 1;
                 }
                 Worker.Start();
                 UiWindow.Prepare(DataDir);
@@ -387,6 +410,7 @@ namespace CarDealFinder
             startup.CheckedChanged += (s, e) => SetStartup(startup.Checked);
             menu.Items.Add(startup);
             menu.Items.Add("Open data folder", null, (s, e) => App.OpenDataFolder());
+            menu.Items.Add("Create diagnostics report", null, (s, e) => App.Worker.Enqueue("diagnose"));
             var install = new ToolStripMenuItem("Install update", null, (s, e) => App.StartUpdate()) { Visible = false };
             install.Font = new Font(install.Font, FontStyle.Bold);
             menu.Items.Add(install);
@@ -567,8 +591,12 @@ namespace CarDealFinder
             Thread.Sleep(800);
             Console.WriteLine("all tab: " + b.Eval("document.querySelector('#count').textContent"));
             File.WriteAllBytes(Path.Combine(Path.GetTempPath(), "cdf-ui-all.png"), b.Screenshot());
+            var allCount = b.Eval("document.querySelector('#count').textContent") as string ?? "";
+            var errs = b.Eval("window.__errs ? String(window.__errs) : 'none'") as string;
             b.Close();
-            return 0;
+            bool ok = allCount.Contains("car") && errs == "none";
+            Console.WriteLine(ok ? "UITEST PASS" : "UITEST FAIL (count='" + allCount + "', js errors=" + errs + ")");
+            return ok ? 0 : 1;
         }
 
         /// <summary>--demo --logintest : in-app login against a mock page (CDF_LOGIN_URL).</summary>
@@ -593,8 +621,12 @@ namespace CarDealFinder
             Console.WriteLine("3. cookies handed over: " + UiWindow.LastImportedCookies);
             for (int i = 0; i < 30 && App.Worker.State != "idle"; i++) Thread.Sleep(1000);
             Thread.Sleep(1000);
+            var back = (b.Eval("location.href") as string ?? "").Contains("dashboard.html");
             b.Close();
-            return 0;
+            bool cancelTest = Environment.GetEnvironmentVariable("CDF_TEST_CANCEL") == "1";
+            bool ok = back && (cancelTest ? UiWindow.LastImportedCookies == 0 : UiWindow.LastImportedCookies >= 2);
+            Console.WriteLine(ok ? "LOGINTEST PASS" : "LOGINTEST FAIL");
+            return ok ? 0 : 1;
         }
 
         /// <summary>--cdptest searchUrl itemUrl : drive a real browser against given pages (for testing).</summary>

@@ -280,6 +280,8 @@
       <p class="hint" id="updHint"></p>
       <p class="hint">Keep the numbers modest. Facebook may restrict accounts that load lots of pages quickly.</p>
       <button style="width:100%;margin-top:6px" onclick="api('/api/open_data_folder',{})">Open data folder (keyword lists, log)</button>
+      <button style="width:100%;margin-top:6px" onclick="diagnose()">Create diagnostics report</button>
+      <p class="hint" id="diagHint"></p>
     </div>
   </details>
 
@@ -646,6 +648,14 @@ function tick(){
   const pulse = $("#livePulse"), cd = $("#lvCountdown"), lbl = $("#lvCountLbl"), sub = $("#liveSub");
   if (!st) return;
   if (st.state === "running") { pulse.className = "pulse busy"; cd.textContent = "…"; lbl.textContent = "checking now"; sub.textContent = st.progress || "Checking Marketplace…"; return; }
+  if (st.state === "offline" || st.state === "paused") {
+    pulse.className = "pulse " + (st.state === "paused" ? "off" : "busy");
+    const secs = Math.max(0, Math.round(st.next_auto - (Date.now()/1000 + CLOCK_SKEW)));
+    const h = Math.floor(secs/3600), m = Math.floor(secs % 3600 / 60), sec = secs % 60;
+    cd.textContent = h ? h + "h " + m + "m" : m + ":" + String(sec).padStart(2, "0");
+    lbl.textContent = st.state === "paused" ? "paused, resumes in" : "offline, retry in";
+    sub.textContent = st.message || ""; return;
+  }
   if (st.state === "needs_login" || st.state === "error" || st.state === "login") {
     pulse.className = "pulse off"; cd.textContent = "paused"; lbl.textContent = st.state === "error" ? "last check failed" : "log in needed";
     sub.textContent = st.message || ""; return;
@@ -674,7 +684,10 @@ async function poll(){
   if (st.needs_login) b.innerHTML = `<div class="banner"><p><b>Log in to Facebook once.</b> Facebook's login page opens right here. Once you're in, you come straight back and the first check starts.</p>
       <button class="primary" onclick="api('/api/login',{})">Log in to Facebook</button></div>`;
   else if (st.state === "login") b.innerHTML = `<div class="banner"><p>${esc(st.message)}</p><button class="primary" onclick="api('/api/login_done',{})">I've logged in</button></div>`;
-  else if (st.state === "error") b.innerHTML = `<div class="banner bad"><p><b>Last check failed:</b> ${esc(st.message)}</p><button onclick="refreshNow(true)">Try again</button></div>`;
+  else if (st.state === "error") b.innerHTML = `<div class="banner bad"><p><b>Last check failed:</b> ${esc(st.message)} It will try again shortly.</p><button onclick="refreshNow(true)">Try again</button></div>`;
+  else if (st.state === "paused") b.innerHTML = `<div class="banner"><p><b>Paused to protect your account.</b> ${esc(st.message)}</p><button onclick="api('/api/login',{})">Open Facebook</button><button onclick="refreshNow(true)">Check now anyway</button></div>`;
+  else if (st.state === "offline") b.innerHTML = `<div class="banner" style="background:var(--panel2);border-color:var(--line);color:var(--muted)"><p>${esc(st.message)}</p><button onclick="refreshNow(true)">Try now</button></div>`;
+  else if (st.health) b.innerHTML = `<div class="banner"><p><b>Some details couldn't be read.</b> ${esc(st.health)}</p><button onclick="diagnose()">Create diagnostics report</button></div>`;
   else if (st.update && st.update.available) {
     const u = st.update, busy = u.state === "downloading" || u.state === "installing";
     b.innerHTML = `<div class="banner" style="background:var(--accent-soft);border-color:rgba(52,199,147,.4);color:var(--ink)"><p><b>Version ${esc(u.available.version)} is available</b> (you have ${esc(u.current)}).
@@ -747,6 +760,11 @@ $("#topPicks").onchange = async e => {
   S = (await api("/api/settings", {top_picks: e.target.value})).settings;
   liveSeen = null; await loadListings();
 };
+async function diagnose(){
+  const el = $("#diagHint"); if (el) el.textContent = "Testing Facebook reading… (about 30 seconds)";
+  const r = await api("/api/diagnose", {});
+  if (el) el.textContent = r.queued ? "Running… the report will open in Notepad when it's done." : (r.reason || "");
+}
 $("#autoUpdate").onchange = e => api("/api/settings", {auto_update: e.target.checked});
 $("#checkUpdBtn").onclick = async () => {
   $("#updHint").textContent = "Checking…";

@@ -90,6 +90,44 @@ namespace CarDealFinder
         }
     }
 
+    public static class SafeFile
+    {
+        /// <summary>
+        /// Write a file so a power cut or crash can never leave it half-written: write a temporary copy,
+        /// then swap it in, keeping the previous version as .bak.
+        /// </summary>
+        public static void Write(string path, string text)
+        {
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, text);
+            if (File.Exists(path))
+            {
+                try { File.Replace(tmp, path, path + ".bak", true); return; }
+                catch (Exception) { /* fall back below (e.g. file systems without Replace) */ }
+                try { File.Copy(path, path + ".bak", true); } catch { }
+                File.Delete(path);
+            }
+            File.Move(tmp, path);
+        }
+
+        /// <summary>Read a file, falling back to its .bak if the main copy is missing or damaged.</summary>
+        public static T Read<T>(string path, Func<string, T> parse, out bool fromBackup)
+        {
+            fromBackup = false;
+            if (File.Exists(path))
+            {
+                try { return parse(File.ReadAllText(path)); }
+                catch (Exception e) { Log.Write("Couldn't read " + Path.GetFileName(path) + " (" + e.Message + "), trying the backup"); }
+            }
+            if (File.Exists(path + ".bak"))
+            {
+                fromBackup = true;
+                return parse(File.ReadAllText(path + ".bak"));
+            }
+            throw new FileNotFoundException(path);
+        }
+    }
+
     public static class Log
     {
         public static string FilePath;
@@ -140,8 +178,11 @@ namespace CarDealFinder
                 var s = Defaults();
                 try
                 {
-                    if (File.Exists(FilePath))
-                        foreach (var kv in Json.Obj(Json.Read(File.ReadAllText(FilePath)))) s[kv.Key] = kv.Value;
+                    if (File.Exists(FilePath) || File.Exists(FilePath + ".bak"))
+                    {
+                        bool bak;
+                        foreach (var kv in SafeFile.Read(FilePath, t => Json.Obj(Json.Read(t)), out bak)) s[kv.Key] = kv.Value;
+                    }
                 }
                 catch (Exception e) { Log.Write("Couldn't read settings: " + e.Message); }
                 return s;
@@ -154,7 +195,7 @@ namespace CarDealFinder
             {
                 var s = Load();
                 foreach (var kv in patch) s[kv.Key] = kv.Value;
-                File.WriteAllText(FilePath, Json.Write(s));
+                SafeFile.Write(FilePath, Json.Write(s));
                 return s;
             }
         }

@@ -1,7 +1,8 @@
 name: Build and release
 
-# Every push to main builds the app and publishes it as a new release, numbered
-# automatically (1.0.0, 1.0.1, 1.0.2 ...). Installed copies then update themselves.
+# Every push to main builds the app, TESTS IT ON A REAL WINDOWS MACHINE WITH EDGE, and only then
+# publishes it as a new release, numbered automatically (1.0.0, 1.0.1, 1.0.2 ...).
+# Installed copies then update themselves. If any Windows test fails, nothing is published.
 #   - Put "#minor" in a commit message for 1.1.0, or "#major" for 2.0.0.
 #   - Changes to README/docs only don't make a release.
 #   - Actions tab -> Run workflow lets you force a specific version if ever needed.
@@ -28,6 +29,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +38,7 @@ jobs:
           fetch-tags: true
 
       - name: Work out the next version
+        id: ver
         env:
           MANUAL: ${{ inputs.version }}
           MESSAGES: ${{ join(github.event.commits.*.message, ' ') }}
@@ -55,6 +59,7 @@ jobs:
           if git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then echo "::error::v$V already exists"; exit 1; fi
           echo "Last release: ${LAST:-none}  ->  new release: $V"
           echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
 
       - name: Install build tools (C# compiler and NSIS)
         timeout-minutes: 15
@@ -91,12 +96,106 @@ jobs:
           cd installer && makensis -V2 -DVERSION="$VERSION" CarDealFinder.nsi
           cd ../dist && sha256sum CarDealFinder-Setup.exe > SHA256SUMS.txt && cat SHA256SUMS.txt
 
+      - name: Keep the build for testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: build
+          path: |
+            CarDealFinder.exe
+            dist/CarDealFinder-Setup.exe
+            dist/SHA256SUMS.txt
+          retention-days: 7
+
+  # Run the real app with the real Microsoft Edge on Windows, against a pretend Marketplace.
+  windows-test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CDF_NO_UPDATES: "1"
+      MOCKFB_STATE: ${{ runner.temp }}\mockfb
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: build
+          path: build
+
+      - name: Start the pretend Marketplace
+        shell: pwsh
+        run: |
+          Start-Process -FilePath python -ArgumentList "tests/mock_marketplace.py","8900" -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8900/marketplace/).StatusCode
+
+      - name: Run the tests
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path build/CarDealFinder.exe
+          $data = Join-Path $env:LOCALAPPDATA "CarDealFinder"
+          $failed = @()
+          function Run-Test($name, $argList, $envVars, $seconds) {
+            Write-Host "::group::$name"
+            Remove-Item -Recurse -Force $data -ErrorAction SilentlyContinue
+            foreach ($k in $envVars.Keys) { Set-Item -Path "env:$k" -Value $envVars[$k] }
+            $out = Join-Path $env:RUNNER_TEMP "$name.txt"
+            $p = Start-Process -FilePath $exe -ArgumentList ($argList + @("--out", $out)) -PassThru
+            if (-not $p.WaitForExit($seconds * 1000)) { Stop-Process -Id $p.Id -Force; $code = "timeout" } else { $code = $p.ExitCode }
+            foreach ($k in $envVars.Keys) { Remove-Item -Path "env:$k" -ErrorAction SilentlyContinue }
+            if (Test-Path $out) { Get-Content $out }
+            if (Test-Path "$data\log.txt") { Write-Host "--- log.txt"; Get-Content "$data\log.txt" -Tail 40 }
+            Write-Host "::endgroup::"
+            Write-Host "$name -> exit $code"
+            if ("$code" -ne "0") {
+              $script:failed += $name
+              # Put the key lines where they can be read without signing in (check-run annotations).
+              $t1 = if (Test-Path $out) { ((Get-Content $out -Tail 8) -join " | ") -replace "[\r\n%]", " " } else { "(no output)" }
+              $t2 = if (Test-Path "$data\log.txt") { ((Get-Content "$data\log.txt" -Tail 8) -join " | ") -replace "[\r\n%]", " " } else { "(no log)" }
+              Write-Host "::error title=$name output::$($t1.Substring(0, [Math]::Min(1800, $t1.Length)))"
+              Write-Host "::error title=$name log::$($t2.Substring(0, [Math]::Min(1800, $t2.Length)))"
+            }
+            Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Out-Null
+          }
+          Run-Test "selftest"  @("--selftest") @{} 120
+          Run-Test "fullcheck" @("--benchtest", "--nogui") @{ CDF_FB_BASE = "http://127.0.0.1:8900" } 600
+          Run-Test "dashboard" @("--demo", "--uitest") @{ CDF_HEADLESS_UI = "1" } 300
+          Run-Test "login"     @("--demo", "--logintest") @{ CDF_HEADLESS_UI = "1"; CDF_LOGIN_URL = "http://127.0.0.1:8900/login.html" } 300
+          if ($failed.Count -gt 0) { Write-Host "::error::Windows tests failed: $($failed -join ', ')"; exit 1 }
+          Write-Host "All Windows tests passed"
+
+      - name: Install, start and uninstall with the real installer
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath build/dist/CarDealFinder-Setup.exe -ArgumentList "/S","/TRAY" -PassThru
+          if (-not $p.WaitForExit(180000)) { Write-Host "::error::Installer timed out"; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Host "::error::Installer exited with $($p.ExitCode)"; exit 1 }
+          $inst = Join-Path $env:LOCALAPPDATA "Programs\CarDealFinder"
+          if (-not (Test-Path "$inst\CarDealFinder.exe")) { Write-Host "::error::App not installed"; exit 1 }
+          Start-Sleep -Seconds 8
+          if (-not (Get-Process CarDealFinder -ErrorAction SilentlyContinue)) { Write-Host "::error::App didn't start after install"; Get-Content "$env:LOCALAPPDATA\CarDealFinder\log.txt" -ErrorAction SilentlyContinue; exit 1 }
+          Write-Host "Installed and running:"; (Get-Item "$inst\CarDealFinder.exe").VersionInfo.FileVersion
+          $u = Start-Process -FilePath "$inst\Uninstall.exe" -ArgumentList "/S" -PassThru
+          $u.WaitForExit(120000) | Out-Null
+          Start-Sleep -Seconds 5
+          if (Test-Path "$inst\CarDealFinder.exe") { Write-Host "::error::Uninstall left the app behind"; exit 1 }
+          if (Get-Process CarDealFinder -ErrorAction SilentlyContinue) { Write-Host "::error::App still running after uninstall"; exit 1 }
+          Write-Host "Install and uninstall OK"
+
+  publish:
+    needs: [build, windows-test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: build
+          path: build
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           TAG="v$VERSION"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "Car Deal Finder $VERSION" --generate-notes --target "$GITHUB_SHA"
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "Car Deal Finder $VERSION" --generate-notes --target "$GITHUB_SHA"
           fi
-          gh release upload "$TAG" dist/CarDealFinder-Setup.exe dist/SHA256SUMS.txt --clobber
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" build/dist/CarDealFinder-Setup.exe build/dist/SHA256SUMS.txt --clobber

@@ -62,6 +62,28 @@ namespace CarDealFinder
             public NeedsLoginException() : base("Facebook needs you to log in.") { }
         }
 
+        /// <summary>Facebook is limiting the account ("temporarily blocked", "can't use this feature right now").</summary>
+        public class BlockedException : Exception
+        {
+            public BlockedException(string what) : base(what) { }
+        }
+
+        static readonly string[] BlockPhrases = {
+            "temporarily blocked", "you can't use this feature right now", "you can’t use this feature right now",
+            "we limit how often", "you've been temporarily", "you’ve been temporarily", "your account has been locked",
+            "suspicious activity", "you can't use marketplace", "you can’t use marketplace", "too many requests" };
+
+        /// <summary>Throws if the page is a login, security check or a "you're blocked" page.</summary>
+        void CheckForWalls(Browser page)
+        {
+            var href = (page.Eval("location.href") as string) ?? "";
+            if (href.Contains("checkpoint")) throw new BlockedException("Facebook wants a security check");
+            if (LoginWall(page)) throw new NeedsLoginException();
+            var text = ((page.Eval("(document.body ? document.body.innerText : '').slice(0, 3000)") as string) ?? "").ToLowerInvariant();
+            foreach (var p in BlockPhrases)
+                if (text.Contains(p)) throw new BlockedException("Facebook says: \"" + p + "\"");
+        }
+
         const string IdsJs = @"(() => { const s = new Set(); document.querySelectorAll('a[href*=""/marketplace/item/""]').forEach(a => {
   const m = a.href.match(/\/marketplace\/item\/(\d+)/); if (m) s.add(m[1]); }); return [...s]; })()";
 
@@ -141,7 +163,7 @@ namespace CarDealFinder
             b.Navigate(url);
             bool ready = b.WaitFor("document.querySelector('a[href*=\"/marketplace/item/\"]') || " +
                                    "document.querySelector('input[name=\"pass\"]') || /\\/login|checkpoint/.test(location.href)", 20000);
-            if (LoginWall(b)) throw new NeedsLoginException();
+            CheckForWalls(b);
             if (!ready)
             {
                 Log.Write("No listings appeared on " + url);
@@ -173,7 +195,9 @@ namespace CarDealFinder
                 Thread.Sleep(rnd.Next(300, 800));
             }
             var cards = new List<Card>();
-            foreach (var o in Json.Arr(b.Eval(CardsJs)))
+            var raw = Json.Arr(b.Eval(CardsJs));
+            LastSearchRaw = raw.Count;
+            foreach (var o in raw)
             {
                 var d = Json.Obj(o);
                 var c = Parsing.ParseCard(d["text"] as string);
@@ -187,15 +211,69 @@ namespace CarDealFinder
         }
 
         public Detail Details(string url) { return DetailsOn(b, url); }
+        public int LastSearchRaw;
+        public volatile bool SampleSaved;
+
+        public static bool Recognised(Detail d)
+        {
+            return d != null && (d.description != "" || d.about.Count > 0 || d.listed != null || d.status == "sold");
+        }
+
+        void SaveSample(Browser page, string name, string text)
+        {
+            try
+            {
+                Directory.CreateDirectory(debugDir);
+                File.WriteAllText(Path.Combine(debugDir, name + ".txt"), ((page.Eval("location.href") as string) ?? "") + "\n\n" + (text ?? ""));
+                File.WriteAllBytes(Path.Combine(debugDir, name + ".png"), page.Screenshot());
+            }
+            catch { }
+        }
+
+        /// <summary>A quick trial read for the diagnostics report: one results page and one listing.</summary>
+        public List<string> Probe(string searchUrl)
+        {
+            var r = new List<string>();
+            var sw = Stopwatch.StartNew();
+            b.Navigate(searchUrl);
+            r.Add("Results page loaded in " + sw.Elapsed.TotalSeconds.ToString("0.0") + "s: " + b.Eval("location.href"));
+            b.WaitFor("document.querySelector('a[href*=\"/marketplace/item/\"]')", 15000);
+            try { CheckForWalls(b); r.Add("Logged in: yes. Blocked/security check: no."); }
+            catch (NeedsLoginException) { r.Add("PROBLEM: Facebook is asking you to log in."); return r; }
+            catch (BlockedException e) { r.Add("PROBLEM: " + e.Message); return r; }
+            var raw = Json.Arr(b.Eval(CardsJs));
+            var cards = raw.Select(o => Parsing.ParseCard(Json.Obj(o)["text"] as string)).ToList();
+            r.Add("Listings on the page: " + raw.Count + ". With a title: " + cards.Count(c => c.title != null) +
+                  ", with a price: " + cards.Count(c => c.price.HasValue) + ", with mileage: " + cards.Count(c => c.mileage.HasValue) + ".");
+            foreach (var o in raw.Take(3))
+            {
+                var t = (Json.Obj(o)["text"] as string ?? "").Replace("\n", " / ");
+                var c = Parsing.ParseCard(Json.Obj(o)["text"] as string);
+                r.Add("  card text: \"" + (t.Length > 120 ? t.Substring(0, 120) : t) + "\" -> title=" + c.title + ", price=" + c.price +
+                      ", miles=" + c.mileage + ", place=" + c.location);
+            }
+            if (raw.Count == 0) { SaveSample(b, "diagnostics_results_page", b.Eval("document.body.innerText.slice(0, 20000)") as string); return r; }
+            var id = Json.Obj(raw[0])["id"] as string;
+            sw.Restart();
+            var d = DetailsOn(b, Parsing.FB + "/marketplace/item/" + id + "/");
+            r.Add("Listing page read in " + sw.Elapsed.TotalSeconds.ToString("0.0") + "s. Recognised: " + (Recognised(d) ? "yes" : "NO") +
+                  ". Listed: " + (d.listed ?? "?") + ", status: " + (d.status ?? "?") + ", price: " + d.price +
+                  ", gearbox: " + (d.transmission ?? "?") + ", fuel: " + (d.fuel ?? "?") + ", description: " + d.description.Length + " chars.");
+            if (!Recognised(d)) SaveSample(b, "diagnostics_listing_page", b.Eval("document.body.innerText.slice(0, 20000)") as string);
+            return r;
+        }
 
         Detail DetailsOn(Browser page, string url)
         {
             page.Navigate(url);
-            page.WaitFor("/Seller's description|About this vehicle|Listed /.test(document.body.innerText)", 12000);
+            if (!page.WaitFor("/Seller's description|About this vehicle|Listed /.test(document.body.innerText)", 12000))
+                CheckForWalls(page);   // nothing readable: is it a block/login page?
             page.Eval(DismissJs);
             try { if (page.Eval(SeeMoreJs) as bool? == true) Thread.Sleep(400); } catch { }
             var text = page.Eval("(document.querySelector('div[role=\"main\"]') || document.body).innerText") as string;
-            return Parsing.ParseDetail(text);
+            var d = Parsing.ParseDetail(text);
+            if (!Recognised(d) && !SampleSaved) { SampleSaved = true; SaveSample(page, "unreadable_listing", text); }
+            return d;
         }
 
         /// <summary>Read several listings at once, each in its own tab of the same (hidden) Edge.</summary>
@@ -242,6 +320,7 @@ namespace CarDealFinder
         public volatile string State = "idle", Message = "", Progress = "";
         public volatile bool NeedsLogin;
         public volatile int DataVersion;
+        public volatile string Health = "";     // a warning when Facebook's pages aren't being read properly
         public double NextAuto;
         public readonly bool Demo;
 
@@ -265,6 +344,7 @@ namespace CarDealFinder
             ThreadPool.QueueUserWorkItem(_ => { try { Browser.FreeProfile(scraperProfile); } catch { } });
             NextAuto = Time.Now() + RefreshEveryMin * 60;
             new Thread(Loop) { IsBackground = true, Name = "worker" }.Start();
+            new Thread(Watchdog) { IsBackground = true, Name = "watchdog" }.Start();
         }
 
         public void Enqueue(string cmd) { q.Add(cmd); }
@@ -341,15 +421,23 @@ namespace CarDealFinder
                 string cmd;
                 int wait = (int)Math.Max(1000, (NextAuto - Time.Now()) * 1000);
                 if (!q.TryTake(out cmd, wait)) cmd = "refresh";
+                Run(cmd);
+            }
+        }
+
+        /// <summary>Run one command, handling every kind of failure so the app keeps going.</summary>
+        public void Run(string cmd)
+        {
                 try
                 {
-                    if (cmd == "noop") continue;
+                    if (cmd == "noop") return;
                     if (cmd == "refresh") Refresh();
                     else if (cmd == "login") LoginFlow();
+                    else if (cmd == "diagnose") Diagnose();
                     else if (cmd == "import_login")
                     {
                         var c = pendingCookies; pendingCookies = null;
-                        if (c == null) continue;
+                        if (c == null) return;
                         Say("Saving your Facebook login…");
                         scraper.ImportCookies(c);
                         if (Environment.GetEnvironmentVariable("CDF_LOGIN_URL") != null)
@@ -357,10 +445,32 @@ namespace CarDealFinder
                             Log.Write("Login test: background browser now has " +
                                       scraper.CookieCount(new Uri(Environment.GetEnvironmentVariable("CDF_LOGIN_URL")).GetLeftPart(UriPartial.Authority) + "/") + " cookies");
                             State = "idle";
-                            continue;
+                            return;
                         }
                         Refresh();
                     }
+                }
+                catch (OfflineException e)
+                {
+                    // No internet: try again soon, quietly.
+                    State = "offline";
+                    Message = "No internet connection. Trying again in 10 minutes.";
+                    NextAuto = Time.Now() + 10 * 60;
+                    Log.Write(e.Message);
+                    try { scraper.Close(); } catch { }
+                }
+                catch (Scraper.BlockedException e)
+                {
+                    // Facebook is limiting the account: back off for longer each time, and tell the user.
+                    blocks++;
+                    double hours = Math.Min(24, 6 * Math.Pow(2, blocks - 1));
+                    NextAuto = Time.Now() + hours * 3600;
+                    State = "paused";
+                    Message = e.Message + ". Checks are paused until " + DateTime.Now.AddHours(hours).ToString("ddd HH:mm") +
+                              " to protect your account. Open Facebook in the app (Log in) if it asks for a security check.";
+                    Log.Write("Blocked: " + e.Message + " - pausing " + hours + "h");
+                    App.Notify("Car Deal Finder paused for " + hours + " hours", e.Message + ". Pausing protects your Facebook account.");
+                    try { scraper.Close(); } catch { }
                 }
                 catch (Exception e)
                 {
@@ -368,9 +478,85 @@ namespace CarDealFinder
                     Message = e.Message;
                     Log.Write("Error: " + e);
                     try { scraper.Close(); } catch { }
+                    // A one-off failure: try again in 10 minutes rather than waiting the full interval.
+                    if (++errorsInARow == 1) NextAuto = Math.Min(NextAuto, Time.Now() + 10 * 60);
+                }
+                finally { checkStartedAt = 0; }
+        }
+
+        int blocks, errorsInARow;
+        volatile int checkGen;
+        double checkStartedAt;
+
+        /// <summary>Stops a check that has been running far too long (e.g. a page that never finishes).</summary>
+        void Watchdog()
+        {
+            while (true)
+            {
+                Thread.Sleep(30000);
+                var started = checkStartedAt;
+                if (started > 0 && Time.Now() - started > 15 * 60)
+                {
+                    Log.Write("Watchdog: a check has run for over 15 minutes - stopping it");
+                    checkStartedAt = 0;
+                    try { scraper.Kill(); } catch { }
                 }
             }
         }
+
+        /// <summary>Write a one-page report about how well Facebook can be read, and open it in Notepad.</summary>
+        void Diagnose()
+        {
+            var r = new List<string>();
+            var prevState = State;
+            State = "running"; Say("Creating diagnostics report…");
+            r.Add("Car Deal Finder diagnostics - " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            r.Add("App version: " + AppInfo.Version + "   Windows: " + Environment.OSVersion + "   .NET: " + Environment.Version +
+                  "   64-bit: " + Environment.Is64BitProcess);
+            var exe = Browser.FindExecutable();
+            string ev = "?";
+            try { if (exe != null) ev = FileVersionInfo.GetVersionInfo(exe).ProductVersion; } catch { }
+            r.Add("Browser: " + (exe ?? "NOT FOUND") + " (version " + ev + ")");
+            var s = Settings.Load();
+            r.Add("Search: location='" + Settings.Str(s, "location") + "' radius=" + Settings.Int(s, "radius_miles") + "mi price<=" +
+                  Settings.Int(s, "max_price") + " miles<=" + Settings.Int(s, "max_mileage") + " year>=" + Settings.Int(s, "min_year") +
+                  " makes=" + string.Join(",", Settings.Makes(s)) + " tabs=" + (Settings.Int(s, "parallel_tabs") ?? 3));
+            var last = store.LastRefresh();
+            r.Add("Last check: " + (last == null ? "never" : DateTime.Now.AddSeconds(last.finished - Time.Now()).ToString("HH:mm") +
+                  ", " + last.found + " seen, " + last.@new + " new") + ". State before report: " + prevState + " " + Message);
+            r.Add("Listings saved: " + store.All(30).Count + ", fully read: " + store.All(30).Count(l => l.details_done));
+            r.Add("Reading health: " + (Health == "" ? "OK" : Health));
+            r.Add("");
+            r.Add("--- Trial read ---");
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                scraper.Open(Settings.Bool(s, "headless", true));
+                r.Add("Browser started in " + sw.Elapsed.TotalSeconds.ToString("0.0") + "s");
+                r.AddRange(scraper.Probe(Parsing.BuildSearchUrls(s)[0].Value));
+            }
+            catch (Exception e) { r.Add("PROBLEM: " + e.Message); }
+            finally { try { scraper.Close(); } catch { } }
+            r.Add("");
+            r.Add("--- Last 60 log lines ---");
+            try
+            {
+                if (File.Exists(Log.FilePath))
+                    r.AddRange(File.ReadAllLines(Log.FilePath).Reverse().Take(60).Reverse());
+            }
+            catch { }
+            var dir = Path.Combine(App.DataDir, "debug");
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "diagnostics.txt");
+            File.WriteAllLines(path, r);
+            Log.Write("Diagnostics report written to " + path);
+            State = prevState == "running" ? "idle" : prevState;
+            Progress = "";
+            if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+                try { Process.Start("notepad.exe", "\"" + path + "\""); } catch { }
+            LastDiagnostics = path;
+        }
+        public volatile string LastDiagnostics;
 
         void LoginFlow()
         {
@@ -394,7 +580,7 @@ namespace CarDealFinder
         {
             var sw = Stopwatch.StartNew();
             firstResultsAt = -1; benchClock = sw;
-            Refresh();
+            Run("refresh");
             Console.WriteLine("BENCH total=" + sw.Elapsed.TotalSeconds.ToString("0.0") + "s first_results=" +
                               (firstResultsAt < 0 ? "n/a" : firstResultsAt.ToString("0.0") + "s") + " state=" + State + " " + Message);
         }
@@ -405,6 +591,7 @@ namespace CarDealFinder
         void Refresh()
         {
             NextAuto = Time.Now() + RefreshEveryMin * 60;
+            checkStartedAt = Time.Now();
             var s = Settings.Load();
             double started = Time.Now();
             State = "running"; Message = "";
@@ -421,7 +608,8 @@ namespace CarDealFinder
 
             Say("Starting browser…");
             scraper.Open(Settings.Bool(s, "headless", true));
-            int found = 0;
+            scraper.SampleSaved = false;
+            int found = 0, rawLinks = 0, priced = 0;
             var newIds = new List<string>();
             var known = new HashSet<string>(store.All(30).Select(l => l.id));
             bool first = true;
@@ -445,9 +633,11 @@ namespace CarDealFinder
                     return;
                 }
                 double now = Time.Now();
+                rawLinks += scraper.LastSearchRaw;
                 foreach (var c in cards)
                 {
                     found++;
+                    if (c.price.HasValue) priced++;
                     if (store.Upsert(c, u.Key, now)) newIds.Add(c.id);
                 }
                 store.Commit();
@@ -478,10 +668,11 @@ namespace CarDealFinder
                 .ThenBy(l => l.listed_at ?? l.first_seen)
                 .Take(recheckLimit).ToList();
             var work = todo.Concat(stale).ToList();
-            int saved = 0;
+            int saved = 0, recognised = 0;
             scraper.DetailsMany(work, tabs,
                 (l, d) =>
                 {
+                    if (Scraper.Recognised(d)) Interlocked.Increment(ref recognised);
                     store.SaveDetails(l.id, d);
                     if (Interlocked.Increment(ref saved) % 5 == 0) { store.Commit(); DataVersion++; }
                 },
@@ -490,10 +681,20 @@ namespace CarDealFinder
             store.Commit();
             DataVersion++;
 
+            // Reading health: if Facebook has changed its pages, say so rather than quietly showing less.
+            var problems = new List<string>();
+            if (rawLinks >= 10 && found < rawLinks / 2) problems.Add("listings on results pages aren't being recognised (" + found + " of " + rawLinks + ")");
+            if (found >= 10 && priced < found / 2) problems.Add("prices aren't being read (" + priced + " of " + found + ")");
+            if (work.Count >= 5 && recognised < work.Count / 2) problems.Add("listing pages aren't being read (" + recognised + " of " + work.Count + ")");
+            Health = problems.Count == 0 ? "" :
+                "Facebook may have changed its pages: " + string.Join("; ", problems) + ". Please create a diagnostics report and send it.";
+            if (problems.Count > 0) Log.Write("Reading health: " + Health);
+
             scraper.Close();
             store.LogRefresh(started, found, newIds.Count, "");
             try { UpdateTopPicks(); } catch (Exception e) { Log.Write("Top picks failed: " + e.Message); }
             State = "idle";
+            blocks = 0; errorsInARow = 0;
             Say("Done: " + found + " listings seen, " + newIds.Count + " new");
         }
     }

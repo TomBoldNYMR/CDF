@@ -17,6 +17,18 @@ namespace CarDealFinder
     /// Drives Microsoft Edge (or Chrome) through the DevTools protocol, the same way
     /// automation tools do, without needing any extra libraries.
     /// </summary>
+    /// <summary>The PC has no internet connection (or Facebook can't be reached).</summary>
+    public class OfflineException : Exception
+    {
+        public OfflineException(string why) : base("No internet connection (" + why + ")") { }
+        public static bool IsOffline(string err)
+        {
+            return err.Contains("INTERNET_DISCONNECTED") || err.Contains("NAME_NOT_RESOLVED") || err.Contains("NETWORK_CHANGED")
+                || err.Contains("ADDRESS_UNREACHABLE") || err.Contains("CONNECTION_TIMED_OUT") || err.Contains("NETWORK_ACCESS_DENIED")
+                || err.Contains("PROXY_CONNECTION_FAILED") || err.Contains("CONNECTION_REFUSED") || err.Contains("TIMED_OUT");
+        }
+    }
+
     public class Browser : IDisposable
     {
         Process proc;
@@ -461,7 +473,13 @@ namespace CarDealFinder
             // Mark the current page, then wait until a new page (without the mark) has loaded:
             // no fixed sleep, so fast pages are used straight away.
             try { Eval("window.__cdfOld = true", 5000); } catch { }
-            Send("Page.navigate", new Dictionary<string, object> { { "url", url } });
+            var nav = Send("Page.navigate", new Dictionary<string, object> { { "url", url } });
+            var err = nav.ContainsKey("errorText") ? nav["errorText"] as string : null;
+            if (!string.IsNullOrEmpty(err))
+            {
+                if (OfflineException.IsOffline(err)) throw new OfflineException(err);
+                Log.Write("Page didn't load (" + err + "): " + url);
+            }
             if (!WaitFor("!window.__cdfOld && document.readyState !== 'loading'", 30000))
                 WaitFor("document.readyState !== 'loading'", 5000);
         }
