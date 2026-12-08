@@ -28,7 +28,7 @@ EOV
 API="${NETFX_API:-/usr/lib/mono/4.6.2-api}"
 mcs -langversion:7 -target:winexe -platform:anycpu -optimize+ -nowarn:219 -out:../CarDealFinder.exe -win32icon:Resources/icon.ico \
  -nostdlib -r:"$API/mscorlib.dll" -r:"$API/System.dll" -r:"$API/System.Core.dll" -r:"$API/System.Drawing.dll" \
- -r:"$API/System.Windows.Forms.dll" -r:"$API/System.Web.Extensions.dll" \
+ -r:"$API/System.Windows.Forms.dll" -r:"$API/System.Web.Extensions.dll" -r:"$API/System.Management.dll" \
  -resource:Resources/dashboard.html,CarDealFinder.dashboard.html -resource:Resources/faults.json,CarDealFinder.faults.json \
  -resource:Resources/makes_models.json,CarDealFinder.makes_models.json -resource:Resources/icon.ico,CarDealFinder.icon.ico \
  *.cs

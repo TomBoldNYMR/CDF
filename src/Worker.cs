@@ -177,15 +177,20 @@ namespace CarDealFinder
         readonly Store store;
         readonly Scraper scraper;
         readonly Random rnd = new Random();
+        readonly string scraperProfile;
 
         public Worker(Store store, string dataDir, bool demo)
         {
             this.store = store; Demo = demo;
-            scraper = new Scraper(Path.Combine(dataDir, "BrowserProfile"), Path.Combine(dataDir, "debug"));
+            scraperProfile = Path.Combine(dataDir, "BrowserProfile");
+            scraper = new Scraper(scraperProfile, Path.Combine(dataDir, "debug"));
         }
 
         public void Start()
         {
+            // An earlier copy that was force-closed (e.g. by an installer) can leave a hidden Edge
+            // holding the checker's profile. Clear it so checks can start.
+            ThreadPool.QueueUserWorkItem(_ => { try { Browser.FreeProfile(scraperProfile); } catch { } });
             NextAuto = Time.Now() + RefreshEveryMin * 60;
             new Thread(Loop) { IsBackground = true, Name = "worker" }.Start();
         }

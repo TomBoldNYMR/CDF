@@ -60,7 +60,11 @@ Var TrayMode
   nsExec::Exec 'taskkill /IM "${EXE}"'
   Sleep 1500
   nsExec::Exec 'taskkill /F /IM "${EXE}"'
-  Sleep 500
+  ; Also close the Edge windows the app started (its hidden checker and its app window),
+  ; which keep running if the app itself is force-closed. Only Edge/Chrome processes started
+  ; with a Car Deal Finder profile folder are touched - never your normal browser.
+  nsExec::Exec `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { ($$_.Name -eq 'msedge.exe' -or $$_.Name -eq 'chrome.exe') -and $$_.CommandLine -like '*\CarDealFinder\*' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+  Sleep 1000
 !macroend
 
 Function .onInit

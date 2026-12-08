@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Management;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
@@ -59,11 +60,81 @@ namespace CarDealFinder
 
         static string Quote(string s) { return "\"" + s + "\""; }
 
+        static bool IsWindows { get { return Environment.OSVersion.Platform == PlatformID.Win32NT; } }
+        string profile;
+
+        /// <summary>Is an Edge/Chrome still holding this profile? (Windows keeps "lockfile" open while it runs.)</summary>
+        public static bool ProfileInUse(string dir)
+        {
+            if (!IsWindows) return false;
+            var lf = Path.Combine(dir, "lockfile");
+            if (!File.Exists(lf)) return false;
+            try { using (new FileStream(lf, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } return false; }
+            catch (IOException) { return true; }
+            catch { return false; }
+        }
+
+        static bool WaitForProfile(string dir, int ms)
+        {
+            var sw = Stopwatch.StartNew();
+            while (ProfileInUse(dir))
+            {
+                if (sw.ElapsedMilliseconds > ms) return false;
+                Thread.Sleep(250);
+            }
+            return true;
+        }
+
+        /// <summary>Kill every Edge/Chrome process that was started with this profile folder.</summary>
+        public static int KillProfileProcesses(string dir)
+        {
+            if (!IsWindows) return 0;
+            int n = 0;
+            try
+            {
+                using (var q = new ManagementObjectSearcher(
+                    "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='msedge.exe' OR Name='chrome.exe'"))
+                    foreach (ManagementObject o in q.Get())
+                    {
+                        var cl = o["CommandLine"] as string;
+                        if (cl == null || cl.IndexOf(dir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        try { Process.GetProcessById(Convert.ToInt32(o["ProcessId"])).Kill(); n++; } catch { }
+                    }
+            }
+            catch (Exception e) { Log.Write("Couldn't list browser processes: " + e.Message); }
+            return n;
+        }
+
+        /// <summary>
+        /// If a leftover browser (e.g. from an app that was force-closed) still holds the profile,
+        /// close it - politely first, then by force - so a fresh one can start.
+        /// </summary>
+        public static void FreeProfile(string dir)
+        {
+            if (!ProfileInUse(dir)) return;
+            Log.Write("Browser profile still in use by an old browser; closing it");
+            try
+            {
+                var lines = File.ReadAllLines(Path.Combine(dir, "DevToolsActivePort"));
+                using (var c = Connect("ws://127.0.0.1:" + lines[0].Trim() + lines[1].Trim()))
+                {
+                    var msg = Encoding.UTF8.GetBytes("{\"id\":1,\"method\":\"Browser.close\"}");
+                    c.SendAsync(new ArraySegment<byte>(msg), WebSocketMessageType.Text, true, CancellationToken.None).Wait(3000);
+                }
+            }
+            catch { }
+            if (WaitForProfile(dir, 6000)) return;
+            Log.Write("Force-closed " + KillProfileProcesses(dir) + " leftover browser process(es)");
+            WaitForProfile(dir, 10000);
+        }
+
         public void Launch(string profileDir, bool headless, string startUrl)
         {
             var exe = FindExecutable();
             if (exe == null) throw new Exception("Couldn't find Microsoft Edge or Google Chrome on this PC.");
             Directory.CreateDirectory(profileDir);
+            profile = profileDir;
+            FreeProfile(profileDir);
             var portFile = Path.Combine(profileDir, "DevToolsActivePort");
             try { File.Delete(portFile); } catch { }
 
@@ -80,10 +151,25 @@ namespace CarDealFinder
             Headless = headless;
 
             var sw = Stopwatch.StartNew();
+            bool retried = false;
             while (true)
             {
-                if (sw.Elapsed.TotalSeconds > 30) throw new Exception("The browser didn't start in time.");
-                if (Exited) throw new Exception("The browser closed straight away. Is another copy using the same profile?");
+                if (sw.Elapsed.TotalSeconds > 40) throw new Exception("Edge didn't start in time.");
+                if (Exited)
+                {
+                    // Usually an old hidden Edge still has the profile and Edge handed over to it.
+                    if (retried)
+                        throw new Exception("Edge closed straight away. Restarting your PC will clear any stuck Edge windows; then click Try again.");
+                    retried = true;
+                    Log.Write("Edge exited straight away; clearing leftover browsers and retrying");
+                    Thread.Sleep(1000);
+                    if (ProfileInUse(profileDir)) FreeProfile(profileDir);
+                    else KillProfileProcesses(profileDir);
+                    WaitForProfile(profileDir, 5000);
+                    try { File.Delete(portFile); } catch { }
+                    proc = Process.Start(new ProcessStartInfo(exe, string.Join(" ", args)) { UseShellExecute = false });
+                    continue;
+                }
                 try
                 {
                     if (File.Exists(portFile))
@@ -331,11 +417,15 @@ namespace CarDealFinder
             try { if (proc != null && !proc.WaitForExit(8000)) proc.Kill(); } catch { }
             try { if (ws != null) ws.Dispose(); } catch { }
             ws = null;
+            // Make sure the profile is really free before anything starts a new browser on it.
+            if (profile != null && !WaitForProfile(profile, 5000)) KillProfileProcesses(profile);
         }
 
+        /// <summary>Stop this browser and all its helper processes (used when the app quits or updates).</summary>
         public void Kill()
         {
             try { if (proc != null && !proc.HasExited) proc.Kill(); } catch { }
+            if (profile != null) KillProfileProcesses(profile);
         }
 
         public void Dispose() { Close(); }
