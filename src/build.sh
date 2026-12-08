@@ -22,8 +22,13 @@ namespace CarDealFinder
     }
 }
 EOV
+# Compile against the .NET Framework 4.6.2 reference assemblies (the API that Windows actually has),
+# not Mono's own libraries, which contain extra methods Windows doesn't. Anything Windows lacks
+# then fails here, at build time, instead of on your PC.
+API="${NETFX_API:-/usr/lib/mono/4.6.2-api}"
 mcs -langversion:7 -target:winexe -platform:anycpu -optimize+ -nowarn:219 -out:../CarDealFinder.exe -win32icon:Resources/icon.ico \
- -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.Web.Extensions.dll -r:System.dll -r:System.Core.dll \
+ -nostdlib -r:"$API/mscorlib.dll" -r:"$API/System.dll" -r:"$API/System.Core.dll" -r:"$API/System.Drawing.dll" \
+ -r:"$API/System.Windows.Forms.dll" -r:"$API/System.Web.Extensions.dll" \
  -resource:Resources/dashboard.html,CarDealFinder.dashboard.html -resource:Resources/faults.json,CarDealFinder.faults.json \
  -resource:Resources/makes_models.json,CarDealFinder.makes_models.json -resource:Resources/icon.ico,CarDealFinder.icon.ico \
  *.cs
