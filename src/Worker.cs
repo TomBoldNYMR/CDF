@@ -460,9 +460,14 @@ namespace CarDealFinder
             // dropped? how long listed?) - several at once, in separate tabs.
             int limit = Settings.Int(s, "detail_limit") ?? 40;
             int tabs = Settings.Int(s, "parallel_tabs") ?? 3;
-            var todo = newIds.Select(store.Get)
-                             .Where(l => l != null && !l.details_done && Deals.PassesSearchFilters(l, s))
-                             .Take(limit).ToList();
+            // Every matching car whose full listing hasn't been read yet - this check's new ones first, then the
+            // backlog from earlier checks (newest first) - so nothing is left unread for long.
+            var newSetForOrder = new HashSet<string>(newIds);
+            var todo = store.All(14)
+                            .Where(l => !l.details_done && !l.hidden && l.status != "sold" && Deals.PassesSearchFilters(l, s))
+                            .OrderByDescending(l => newSetForOrder.Contains(l.id))
+                            .ThenByDescending(l => l.first_seen)
+                            .Take(limit).ToList();
             int recheckLimit = Settings.Int(s, "recheck_limit") ?? 10;
             double cutoff = Time.Now() - 20 * 3600;
             var newSet = new HashSet<string>(newIds);
