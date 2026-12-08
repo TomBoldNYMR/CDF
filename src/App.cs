@@ -91,10 +91,22 @@ namespace CarDealFinder
             return 0;
         }
 
-        public static void Notify(string title, string body)
+        public static void Notify(string title, string body) { Notify(title, body, null); }
+
+        /// <summary>Show a Windows notification. onClick runs if it's clicked (default: open the window).</summary>
+        public static void Notify(string title, string body, Action onClick)
         {
-            if (tray != null) tray.Notify(title, body);
+            if (tray != null) tray.Notify(title, body, onClick);
             else Log.Write("NOTIFY: " + title + " - " + body);
+        }
+
+        /// <summary>Start installing the available update, telling the user what's happening.</summary>
+        public static void StartUpdate()
+        {
+            var u = Updater.Available;
+            if (u == null) return;
+            Notify("Updating Car Deal Finder to " + u.version, "This takes a few seconds. The app will reopen by itself.", () => { });
+            ThreadPool.QueueUserWorkItem(_ => Updater.Install());
         }
 
         /// <summary>Close everything so the installer can replace this copy.</summary>
@@ -143,6 +155,26 @@ namespace CarDealFinder
 
         public static bool IsOpen { get { var x = b; return x != null && x.Connected; } }
 
+        /// <summary>
+        /// Raise the app window above other programs. Windows won't let a background program steal
+        /// focus, but restoring a window from minimised always brings it forward - so minimise, then restore.
+        /// </summary>
+        static void BringToFront(Browser br)
+        {
+            try
+            {
+                var w = br.Send("Browser.getWindowForTarget", null, 5000);
+                var id = Json.Int(w["windowId"]);
+                Func<string, Dictionary<string, object>> state = s => new Dictionary<string, object> {
+                    { "windowId", id }, { "bounds", new Dictionary<string, object> { { "windowState", s } } } };
+                br.Send("Browser.setWindowBounds", state("minimized"), 5000);
+                Thread.Sleep(150);
+                br.Send("Browser.setWindowBounds", state("normal"), 5000);
+            }
+            catch (Exception e) { Log.Write("Couldn't raise window: " + e.Message); }
+            try { br.Send("Page.bringToFront", null, 5000); } catch { }
+        }
+
         public static void CloseWindow()
         {
             lock (Lk) { if (b != null) { try { b.Close(); } catch { } b = null; } }
@@ -156,7 +188,7 @@ namespace CarDealFinder
                 {
                     if (b != null && b.Connected)
                     {
-                        try { b.Send("Page.bringToFront", null, 5000); return true; } catch { }
+                        try { BringToFront(b); return true; } catch { }
                     }
                     if (b != null) { try { b.Dispose(); } catch { } }
                     b = new Browser();
@@ -346,10 +378,19 @@ namespace CarDealFinder
             startup.CheckedChanged += (s, e) => SetStartup(startup.Checked);
             menu.Items.Add(startup);
             menu.Items.Add("Open data folder", null, (s, e) => App.OpenDataFolder());
+            var install = new ToolStripMenuItem("Install update", null, (s, e) => App.StartUpdate()) { Visible = false };
+            install.Font = new Font(install.Font, FontStyle.Bold);
+            menu.Items.Add(install);
+            menu.Opening += (s, e) =>
+            {
+                var u = Updater.Available;
+                install.Visible = u != null;
+                if (u != null) install.Text = "Install update " + u.version;
+            };
             menu.Items.Add("Check for updates", null, (s, e) => ThreadPool.QueueUserWorkItem(_ =>
             {
                 var r = Updater.Check(false);
-                if (r != null) Notify("Version " + r.version + " is available", "Open Car Deal Finder and click Update now.");
+                if (r != null) Notify("Version " + r.version + " is available", "Click here to update now. Your settings and listings are kept.", App.StartUpdate);
                 else if (Updater.State == "error") Notify("Couldn't check for updates", Updater.Error);
                 else Notify("You're up to date", "Car Deal Finder " + AppInfo.Version + " is the latest version.");
             }));
@@ -358,8 +399,15 @@ namespace CarDealFinder
             menu.Items.Add("Quit", null, (s, e) => Quit());
             icon.ContextMenuStrip = menu;
             icon.DoubleClick += (s, e) => UiWindow.Open();
-            icon.BalloonTipClicked += (s, e) => UiWindow.Open();
+            icon.BalloonTipClicked += (s, e) =>
+            {
+                var a = clickAction;
+                clickAction = null;
+                if (a != null) a(); else UiWindow.Open();
+            };
         }
+
+        volatile Action clickAction;
 
         public void Quit()
         {
@@ -372,9 +420,15 @@ namespace CarDealFinder
             }));
         }
 
-        public void Notify(string title, string body)
+        public void Notify(string title, string body) { Notify(title, body, null); }
+
+        public void Notify(string title, string body, Action onClick)
         {
-            ui.BeginInvoke((Action)(() => icon.ShowBalloonTip(10000, title, body, ToolTipIcon.Info)));
+            ui.BeginInvoke((Action)(() =>
+            {
+                clickAction = onClick;
+                icon.ShowBalloonTip(10000, title, body, ToolTipIcon.Info);
+            }));
         }
 
         public void ShowError(string msg)
@@ -489,6 +543,7 @@ namespace CarDealFinder
             var b = UiWindow.Current;
             b.Send("Emulation.setDeviceMetricsOverride", new Dictionary<string, object> {
                 {"width", 1440}, {"height", 950}, {"deviceScaleFactor", 1}, {"mobile", false} });
+            Console.WriteLine("bring to front (window already open): " + UiWindow.OpenNow());
             b.Send("Page.reload");
             Thread.Sleep(5000);
             Console.WriteLine("count: " + b.Eval("document.querySelector('#count').textContent"));

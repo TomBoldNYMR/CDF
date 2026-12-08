@@ -149,8 +149,9 @@ namespace CarDealFinder
                         notifiedVersion = info.version;
                         bool auto = Settings.Bool(Settings.Load(), "auto_update", true);
                         App.Notify("Car Deal Finder " + info.version + " is available",
-                            auto ? "It will install itself shortly. Your settings and listings are kept."
-                                 : "Open Car Deal Finder and click Update now.");
+                            auto ? "It will install itself shortly, or click here to update now. Your settings and listings are kept."
+                                 : "Click here to update now. Your settings and listings are kept.",
+                            App.StartUpdate);
                         if (auto && background) ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(60000); InstallWhenIdle(); });
                     }
                     return info;
