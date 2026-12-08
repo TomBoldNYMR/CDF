@@ -1,33 +1,58 @@
 name: Build and release
 
-# Two ways to publish a new version:
-#  1. Actions tab -> "Build and release" -> Run workflow -> type the version (e.g. 1.0.1)
-#  2. Releases -> Draft a new release -> new tag like v1.0.1 -> Publish
-# Either way this builds CarDealFinder-Setup.exe and attaches it to the release,
-# and every installed copy updates itself.
+# Every push to main builds the app and publishes it as a new release, numbered
+# automatically (1.0.0, 1.0.1, 1.0.2 ...). Installed copies then update themselves.
+#   - Put "#minor" in a commit message for 1.1.0, or "#major" for 2.0.0.
+#   - Changes to README/docs only don't make a release.
+#   - Actions tab -> Run workflow lets you force a specific version if ever needed.
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   workflow_dispatch:
     inputs:
       version:
-        description: "Version number, e.g. 1.0.1 (must be higher than the last one)"
-        required: true
-  push:
-    tags: ["v*"]
+        description: "Optional: exact version, e.g. 1.2.0. Leave empty for the next number."
+        required: false
 
 permissions:
   contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
-      - name: Work out the version
+      - name: Work out the next version
+        env:
+          MANUAL: ${{ inputs.version }}
+          MESSAGES: ${{ join(github.event.commits.*.message, ' ') }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then V="${{ inputs.version }}"; else V="${GITHUB_REF_NAME}"; fi
-          V="${V#v}"; V="${V#V}"
+          LAST=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+          LAST="${LAST#v}"
+          if [ -n "$MANUAL" ]; then
+            V="${MANUAL#v}"
+          elif [ -z "$LAST" ]; then
+            V="1.0.0"
+          else
+            IFS=. read -r MA MI PA <<< "$LAST"
+            if echo "$MESSAGES" | grep -qi '#major'; then V="$((MA+1)).0.0"
+            elif echo "$MESSAGES" | grep -qi '#minor'; then V="$MA.$((MI+1)).0"
+            else V="$MA.$MI.$((PA+1))"; fi
+          fi
           if ! echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then echo "::error::Version must look like 1.2.3 (got '$V')"; exit 1; fi
+          if git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then echo "::error::v$V already exists"; exit 1; fi
+          echo "Last release: ${LAST:-none}  ->  new release: $V"
           echo "VERSION=$V" >> "$GITHUB_ENV"
 
       - name: Install build tools (C# compiler and NSIS)

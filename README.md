@@ -21,13 +21,13 @@ The app checks this GitHub repo for a newer release when it starts, then every 6
 - **To update yourself instead:** turn off **Install updates automatically** under **Advanced**. You'll then get an **Update now** button.
 - **To check straight away:** use **Check for updates** in the tray menu or under **Advanced**.
 
-## Publishing a new version (for the repo owner)
+## Releasing new versions
 
-1. Change the code and commit it to `main`.
-2. Go to **Actions → Build and release → Run workflow**, type a version higher than the last one (for example `1.0.1`), and click **Run workflow**.
-3. After about 2 minutes, the release appears under **Releases** with `CarDealFinder-Setup.exe` attached. Every installed copy picks it up within 6 hours, or straight away when someone opens the app.
-
-You can also create a release on the **Releases** page with a new tag such as `v1.0.1`. The same build runs and attaches the installer.
+This is automatic. Every change committed to `main` is built and published as a new release, numbered in order: 1.0.0, 1.0.1, 1.0.2 and so on.
+- Installed copies pick up a new release when they next open, or within 6 hours if they're already running.
+- Changes that only touch README or docs files don't make a release.
+- **Bigger version jumps:** put `#minor` in the commit message for 1.1.0, or `#major` for 2.0.0.
+- **A specific number:** if you ever need one, go to **Actions → Build and release → Run workflow** and type it in.
 
 ## Live tracker
 
