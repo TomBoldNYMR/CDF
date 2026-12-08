@@ -61,6 +61,7 @@ namespace CarDealFinder
         static string Quote(string s) { return "\"" + s + "\""; }
 
         static bool IsWindows { get { return Environment.OSVersion.Platform == PlatformID.Win32NT; } }
+        static volatile bool headlessBroken;
         string profile;
 
         /// <summary>Is an Edge/Chrome still holding this profile? (Windows keeps "lockfile" open while it runs.)</summary>
@@ -138,48 +139,94 @@ namespace CarDealFinder
             var portFile = Path.Combine(profileDir, "DevToolsActivePort");
             try { File.Delete(portFile); } catch { }
 
-            var args = new List<string>
-            {
-                "--remote-debugging-port=0", "--user-data-dir=" + Quote(profileDir), "--no-first-run",
-                "--no-default-browser-check", "--disable-blink-features=AutomationControlled",
-                "--window-size=1280,900", "--lang=en-GB", "--disable-session-crashed-bubble",
-            };
-            if (headless) args.Add("--headless=new");
-            if (Environment.GetEnvironmentVariable("CDF_NOSANDBOX") == "1") args.Add("--no-sandbox");
-            args.Add(Quote(startUrl));
-            proc = Process.Start(new ProcessStartInfo(exe, string.Join(" ", args)) { UseShellExecute = false });
-            Headless = headless;
+            // Attempts: hidden (headless) -> hidden again after clearing leftovers -> normal window placed
+            // off-screen. Once hidden mode has failed on this PC, go straight to the off-screen window.
+            var plans = new List<string>();
+            if (headless && !headlessBroken) { plans.Add("headless"); plans.Add("headless-retry"); }
+            if (headless) plans.Add("offscreen");
+            else { plans.Add("window"); plans.Add("window-retry"); }
 
-            var sw = Stopwatch.StartNew();
-            bool retried = false;
-            while (true)
+            var failures = new List<string>();
+            foreach (var plan in plans)
             {
-                if (sw.Elapsed.TotalSeconds > 40) throw new Exception("Edge didn't start in time.");
-                if (Exited)
+                if (plan.EndsWith("-retry") || plan == "offscreen")
                 {
-                    // Usually an old hidden Edge still has the profile and Edge handed over to it.
-                    if (retried)
-                        throw new Exception("Edge closed straight away. Restarting your PC will clear any stuck Edge windows; then click Try again.");
-                    retried = true;
-                    Log.Write("Edge exited straight away; clearing leftover browsers and retrying");
                     Thread.Sleep(1000);
                     if (ProfileInUse(profileDir)) FreeProfile(profileDir);
                     else KillProfileProcesses(profileDir);
                     WaitForProfile(profileDir, 5000);
-                    try { File.Delete(portFile); } catch { }
-                    proc = Process.Start(new ProcessStartInfo(exe, string.Join(" ", args)) { UseShellExecute = false });
-                    continue;
                 }
-                try
+                try { File.Delete(portFile); } catch { }
+                var args = new List<string>
                 {
-                    if (File.Exists(portFile))
-                    {
-                        var lines = File.ReadAllLines(portFile);
-                        if (lines.Length >= 2 && int.TryParse(lines[0], out port)) { browserWsPath = lines[1]; break; }
-                    }
+                    "--remote-debugging-port=0", "--user-data-dir=" + Quote(profileDir), "--no-first-run",
+                    "--no-default-browser-check", "--disable-blink-features=AutomationControlled",
+                    "--window-size=1280,900", "--lang=en-GB", "--disable-session-crashed-bubble",
+                    "--enable-logging=stderr", "--log-level=2",
+                };
+                if (plan.StartsWith("headless")) args.Add("--headless=new");
+                if (plan == "offscreen")
+                {
+                    // A normal window placed off-screen; tell Edge not to slow down a window you can't see.
+                    args.Add("--window-position=-32000,-32000");
+                    args.Add("--disable-backgrounding-occluded-windows");
+                    args.Add("--disable-renderer-backgrounding");
+                    args.Add("--disable-background-timer-throttling");
                 }
-                catch (IOException) { }
-                Thread.Sleep(200);
+                if (Environment.GetEnvironmentVariable("CDF_NOSANDBOX") == "1") args.Add("--no-sandbox");
+                if (Environment.GetEnvironmentVariable("CDF_TEST_BAD_FLAG") == "1" && plan.StartsWith("headless"))
+                    args.Add("--user-data-dir=/proc/forbidden");   // test only: make hidden mode fail
+                args.Add(Quote(startUrl));
+
+                var output = new List<string>();
+                var psi = new ProcessStartInfo(exe, string.Join(" ", args))
+                { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true };
+                proc = Process.Start(psi);
+                DataReceivedEventHandler keep = (o, e) =>
+                {
+                    if (string.IsNullOrEmpty(e.Data)) return;
+                    lock (output) { output.Add(e.Data); if (output.Count > 40) output.RemoveAt(0); }
+                };
+                proc.ErrorDataReceived += keep; proc.OutputDataReceived += keep;
+                try { proc.BeginErrorReadLine(); proc.BeginOutputReadLine(); } catch { }
+                Headless = plan.StartsWith("headless");
+
+                var sw = Stopwatch.StartNew();
+                string failure = null;
+                while (true)
+                {
+                    if (sw.Elapsed.TotalSeconds > 40) { failure = "didn't start within 40 seconds"; break; }
+                    if (Exited)
+                    {
+                        Thread.Sleep(300);   // let the last output arrive
+                        int code = -1; try { code = proc.ExitCode; } catch { }
+                        failure = "closed straight away (exit code " + code + ")";
+                        break;
+                    }
+                    try
+                    {
+                        if (File.Exists(portFile))
+                        {
+                            var lines = File.ReadAllLines(portFile);
+                            if (lines.Length >= 2 && int.TryParse(lines[0], out port)) { browserWsPath = lines[1]; break; }
+                        }
+                    }
+                    catch (IOException) { }
+                    Thread.Sleep(200);
+                }
+                if (failure == null)
+                {
+                    if (failures.Count > 0) Log.Write("Edge started in '" + plan + "' mode after: " + string.Join("; ", failures));
+                    break;
+                }
+                string tail; lock (output) tail = string.Join(" | ", output.Skip(Math.Max(0, output.Count - 8)));
+                Log.Write("Edge (" + plan + ") " + failure + ". Edge said: " + (tail == "" ? "(nothing)" : tail));
+                failures.Add(plan + ": " + failure);
+                if (plan.StartsWith("headless") && plan.EndsWith("-retry")) headlessBroken = true;
+                try { if (!proc.HasExited) proc.Kill(); } catch { }
+                if (plan == plans[plans.Count - 1])
+                    throw new Exception("Edge " + failure + " every time it was started (" + string.Join("; ", failures) +
+                                        "). Details are in log.txt - open it from the tray menu (Open data folder).");
             }
 
             string pageWs = null;
