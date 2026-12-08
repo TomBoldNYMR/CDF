@@ -1,0 +1,6 @@
+/CarDealFinder.exe
+/dist/
+*.tmp
+.vs/
+bin/
+obj/

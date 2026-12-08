@@ -1,0 +1,107 @@
+# Car Deal Finder
+
+A Windows app that checks Facebook Marketplace for cars every hour. It filters them by your settings and marks the good deals and the cars with the mechanical faults you choose.
+
+You don't need to install anything. The app runs on the .NET Framework that comes with Windows 10 and 11, and uses Microsoft Edge, which is also built in.
+
+## Install
+
+1. Open the [latest release](../../releases/latest) and download **CarDealFinder-Setup.exe**.
+2. Run it. Windows may say "Windows protected your PC", because the app isn't signed. Click **More info**, then **Run anyway**. You'll only see this the first time; updates install without it.
+3. Choose whether you want a desktop shortcut and whether it should start with Windows, then click **Install**.
+4. Open Car Deal Finder. Click **Log in to Facebook** and an Edge window opens. Log in there, then close that window. You only do this once.
+
+The app installs just for you, so no administrator password is needed. To remove it, go to **Settings → Apps → Installed apps → Car Deal Finder → Uninstall**.
+
+## Updates
+
+The app checks this GitHub repo for a newer release when it starts, then every 6 hours.
+- **When a new version is found:** you get a notification, and the app downloads it, checks its SHA-256 fingerprint and installs it. Your settings, listings and Facebook login are kept.
+- **If a check is running:** the app waits for it to finish before updating, then reopens itself.
+- **To update yourself instead:** turn off **Install updates automatically** under **Advanced**. You'll then get an **Update now** button.
+- **To check straight away:** use **Check for updates** in the tray menu or under **Advanced**.
+
+## Publishing a new version (for the repo owner)
+
+1. Change the code and commit it to `main`.
+2. Go to **Actions → Build and release → Run workflow**, type a version higher than the last one (for example `1.0.1`), and click **Run workflow**.
+3. After about 2 minutes, the release appears under **Releases** with `CarDealFinder-Setup.exe` attached. Every installed copy picks it up within 6 hours, or straight away when someone opens the app.
+
+You can also create a release on the **Releases** page with a new tag such as `v1.0.1`. The same build runs and attaches the installer.
+
+## Live tracker
+
+The app opens on the **Live tracker** tab. It lists every car that matches everything you've set and updates on its own whenever a check finishes:
+- Each new car slides in highlighted.
+- The panel at the top shows how many cars match, how many arrived in the last check, how many have been listed for 2+ weeks, and a countdown to the next check.
+- **Check every** sets how often it checks: 15 min, 30 min, 1 hour (default) or 2 hours. Checking more often raises the risk to your Facebook account.
+
+Each car also shows:
+- **How long it's been for sale.** "Listed 3 weeks ago" comes from the listing itself. "First seen 2 days ago" is used when Facebook doesn't say. The bar fills up the longer it's been for sale.
+- **Price cuts** since the app first saw it.
+- **Offer ~£X:** a suggested opening offer. It goes lower the longer the car has been listed, if the seller has already cut the price, if they want a quick sale, or if it has faults you can point out. Hover over it to see why. It's a rough guide only.
+
+Useful settings:
+- **Listed for at least** (under *What counts as a good deal*): show only cars that have sat for 1 week, 2 weeks or a month.
+- **Sort:** choose **Most room to haggle** or **Longest listed**.
+
+Each check also searches **cheapest first**, which finds older listings that a newest-first search misses. It also **re-checks up to 10 cars you're tracking** (saved cars first), so price cuts and sales show up. Sold and pending cars are hidden by default.
+
+## How it runs
+
+- **Opening the app runs a check.** It skips the check if the last one was less than 10 minutes ago. After that it checks on the schedule you set.
+- **Closing the window doesn't stop it.** The app stays in the system tray (the car icon by the clock). From there it keeps checking on your schedule and shows a Windows notification when new cars match your filters.
+- **Right-click the tray icon** to:
+  - open the app
+  - check now
+  - turn **Start with Windows** on or off
+  - open the data folder
+  - quit
+- **Search settings:** these are in the top half of the left panel. Click **Save & search** to fetch from Facebook with them.
+- **Deal and fault options:** these are in the bottom half and apply straight away.
+  - The fault modes are: *Ignore*, *Only these* (only cars mentioning the faults you ticked) and *Hide faulty*.
+  - Picking a make adds the known problems for that make. For example, picking Ford adds EcoBoost wet belt.
+- **Whole UK:** choose "500 miles".
+- **Custom location:** if a city in the list doesn't work, open Marketplace in Edge and set your location there. Then copy the word or number after `/marketplace/` in the address bar and paste it into **Custom…**.
+
+## Your data
+
+Everything is kept in `%LOCALAPPDATA%\CarDealFinder`. To open it, use **Open data folder** in the tray menu or in the app's Advanced section. It contains:
+- `data\faults.json`: the fault and good-deal keywords. Edit these freely, then restart the app.
+- `data\makes_models.json`: the makes and models.
+- `log.txt`: what the app did. Look here if something goes wrong.
+- `debug\`: a screenshot and the page text, saved when a search finds nothing. Facebook changes its pages from time to time, and these files show what the page looked like.
+
+**Try it without Facebook:** run `CarDealFinder.exe --demo` to see the app with made-up listings.
+
+## Good to know
+
+- **Work computers:** the app runs no web server of its own. However, it does control Edge, and some workplace security software blocks that. If you see a "couldn't open its window" message, that's the cause. The app will work on a home PC. Many workplaces also don't allow Facebook, or automated browsing, on their machines.
+
+- **Typical price** is the median price of similar cars (same model, year ±1) that the finder has already seen. It improves the longer the app runs.
+- **Facebook's rules:** automated browsing is against Facebook's terms, and an account that loads lots of pages fast can get restricted. The default settings (hourly checks, short pauses between pages) are deliberately gentle. Don't increase them much.
+
+## Source code (C#)
+
+What's in the repo:
+- `src`: the app's C# source code.
+- `installer`: the installer script (NSIS).
+- `.github/workflows/release.yml`: builds the app and installer, then publishes the release.
+
+To build it yourself:
+- **Visual Studio:** open `CarDealFinder.csproj` in Visual Studio 2022 and build.
+- **Without Visual Studio:** run `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`, which comes with Windows, using the same options as in `build.sh`.
+
+What each file does:
+
+| File | Job |
+|---|---|
+| `App.cs` | Startup, the tray icon, the app window, start with Windows |
+| `Browser.cs` | Drives Edge through its DevTools protocol, without extra libraries |
+| `Worker.cs` | Reads Marketplace pages, runs the hourly checks, demo data |
+| `Parsing.cs` | Reads listing text and builds Marketplace search URLs |
+| `Deals.cs` | Detects make and model, works out typical prices, matches faults and keywords |
+| `Store.cs` | Saves listings |
+| `Updater.cs` | Checks GitHub for new releases, verifies the download and installs it |
+| `Api.cs` | Answers the dashboard's requests. These travel through Edge, so the app runs no web server and opens no network ports. |
+| `Resources/dashboard.html` | The dashboard |

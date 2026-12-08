@@ -1,0 +1,241 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace CarDealFinder
+{
+    /// <summary>Make/model detection, typical prices, keyword and fault matching.</summary>
+    public class Deals
+    {
+        public const int AvgMilesPerYear = 7500;   // UK average is roughly 7-8k
+
+        public Dictionary<string, List<string>> Makes = new Dictionary<string, List<string>>();
+        public object FaultsRaw;
+        public Dictionary<string, List<string>> General, Good;
+        public Dictionary<string, Dictionary<string, List<string>>> ByMake = new Dictionary<string, Dictionary<string, List<string>>>();
+        readonly List<KeyValuePair<string, string>> makePatterns = new List<KeyValuePair<string, string>>();
+
+        static readonly Dictionary<string, string> Aliases = new Dictionary<string, string>
+        {
+            {"vw","Volkswagen"}, {"volkswagon","Volkswagen"}, {"merc","Mercedes-Benz"}, {"mercedes","Mercedes-Benz"},
+            {"mercedes benz","Mercedes-Benz"}, {"landrover","Land Rover"}, {"range rover","Land Rover"},
+            {"citroën","Citroen"}, {"škoda","Skoda"}, {"alfa","Alfa Romeo"}, {"chevy","Chevrolet"}, {"mini cooper","Mini"},
+        };
+
+        static readonly Regex FixedAfter = new Regex(@"^\W{0,3}(\w+\W+){0,3}?(done|changed|replaced|renewed|fixed|recently|kit fitted|receipts|just been|has been|was done|new)\b");
+        static readonly Regex FixedBefore = new Regex(@"\b(new|no|recent|replaced|fresh|brand new|not|never)\W+(\w+\W+){0,1}$");
+
+        public Deals(string dataDir)
+        {
+            foreach (var kv in Json.Obj(Json.Read(File.ReadAllText(Path.Combine(dataDir, "makes_models.json")))))
+                Makes[kv.Key] = Json.Strings(kv.Value);
+            FaultsRaw = Json.Read(File.ReadAllText(Path.Combine(dataDir, "faults.json")));
+            var f = Json.Obj(FaultsRaw);
+            General = Groups(f.ContainsKey("general") ? f["general"] : null);
+            Good = Groups(f.ContainsKey("good_keywords") ? f["good_keywords"] : null);
+            if (f.ContainsKey("by_make"))
+                foreach (var kv in Json.Obj(f["by_make"])) ByMake[kv.Key] = Groups(kv.Value);
+
+            foreach (var m in Makes.Keys) makePatterns.Add(new KeyValuePair<string, string>(m.ToLowerInvariant(), m));
+            foreach (var a in Aliases) makePatterns.Add(a);
+            makePatterns.Sort((x, y) => y.Key.Length.CompareTo(x.Key.Length));
+        }
+
+        static Dictionary<string, List<string>> Groups(object o)
+        {
+            var r = new Dictionary<string, List<string>>();
+            foreach (var kv in Json.Obj(o)) r[kv.Key] = Json.Strings(kv.Value).Select(s => s.ToLowerInvariant()).ToList();
+            return r;
+        }
+
+        static bool HasWord(string text, string word)
+        {
+            return Regex.IsMatch(text, @"(?<![a-z0-9])" + Regex.Escape(word) + @"(?![a-z0-9])");
+        }
+
+        public void DetectMakeModel(string title, out string make, out string model)
+        {
+            make = null; model = null;
+            var t = " " + Regex.Replace((title ?? "").ToLowerInvariant(), @"[^a-z0-9.+\-ëš ]", " ") + " ";
+            foreach (var p in makePatterns)
+                if (HasWord(t, p.Key)) { make = p.Value; break; }
+            if (make == null) return;
+            foreach (var m in Makes[make].OrderByDescending(x => x.Length))
+                if (HasWord(t, m.ToLowerInvariant())) { model = m; return; }
+            if (make == "BMW")
+            {
+                var bm = Regex.Match(t, @"\b([1-8])\d\d[dixe]?\b");
+                if (bm.Success) model = bm.Groups[1].Value + " Series";
+            }
+            else if (make == "Mercedes-Benz")
+            {
+                var mm = Regex.Match(t, @"\b([abcegs])\s?\d{3}\b");
+                if (mm.Success) model = mm.Groups[1].Value.ToUpperInvariant() + "-Class";
+            }
+        }
+
+        /// <summary>Which keyword groups appear in the text. For faults, skips "cambelt done", "new clutch", "no rust".</summary>
+        public static List<string> KeywordHits(string text, Dictionary<string, List<string>> groups, bool skipFixed)
+        {
+            var low = (text ?? "").ToLowerInvariant();
+            var hits = new List<string>();
+            foreach (var g in groups)
+            {
+                bool found = false;
+                foreach (var k in g.Value)
+                {
+                    foreach (Match m in Regex.Matches(low, @"(?<![a-z])" + Regex.Escape(k) + @"(?![a-z])"))
+                    {
+                        if (skipFixed)
+                        {
+                            var after = low.Substring(m.Index + m.Length, Math.Min(30, low.Length - m.Index - m.Length));
+                            int bs = Math.Max(0, m.Index - 20);
+                            var before = low.Substring(bs, m.Index - bs);
+                            if (FixedAfter.IsMatch(after) || FixedBefore.IsMatch(before)) continue;
+                        }
+                        found = true; break;
+                    }
+                    if (found) break;
+                }
+                if (found) hits.Add(g.Key);
+            }
+            return hits;
+        }
+
+        /// <summary>Hard filters from the search settings (Facebook sometimes ignores its own).</summary>
+        public static bool PassesSearchFilters(Listing r, Dictionary<string, object> s)
+        {
+            if (r.price.HasValue)
+            {
+                var mx = Settings.Int(s, "max_price"); var mn = Settings.Int(s, "min_price");
+                if (mx.HasValue && mx > 0 && r.price > mx) return false;
+                if (mn.HasValue && mn > 0 && r.price < mn) return false;
+            }
+            if (r.mileage.HasValue && r.mileage > 0)
+            {
+                var mx = Settings.Int(s, "max_mileage"); var mn = Settings.Int(s, "min_mileage");
+                if (mx.HasValue && mx > 0 && r.mileage > mx) return false;
+                if (mn.HasValue && mn > 0 && r.mileage < mn) return false;
+            }
+            if (r.year.HasValue)
+            {
+                var mn = Settings.Int(s, "min_year"); var mx = Settings.Int(s, "max_year");
+                if (mn.HasValue && mn > 0 && r.year < mn) return false;
+                if (mx.HasValue && mx > 0 && r.year > mx) return false;
+            }
+            var makes = Settings.Makes(s);
+            if (makes.Count > 0)
+            {
+                if (r.make == null || !makes.Contains(r.make)) return false;
+                var models = Settings.ModelsFor(s, r.make);
+                if (models.Count > 0 && (r.model == null || !models.Contains(r.model))) return false;
+            }
+            return true;
+        }
+
+        /// <summary>Adds typical price, % below, low-mileage flag, keywords and faults to each listing.</summary>
+        public List<Dictionary<string, object>> Enrich(List<Listing> rows)
+        {
+            int yearNow = DateTime.Now.Year;
+            var pool = new Dictionary<string, List<Listing>>();
+            foreach (var r in rows)
+                if (r.make != null && r.model != null && r.year.HasValue && r.price.HasValue && r.price >= 300)
+                {
+                    var key = r.make + "|" + r.model;
+                    if (!pool.ContainsKey(key)) pool[key] = new List<Listing>();
+                    pool[key].Add(r);
+                }
+
+            var output = new List<Dictionary<string, object>>();
+            foreach (var r in rows)
+            {
+                var text = (r.title ?? "") + "\n" + (r.description ?? "");
+                int? typical = null; double? pctBelow = null; int comps = 0;
+                if (r.make != null && r.model != null && r.year.HasValue && r.price.HasValue)
+                {
+                    List<Listing> group;
+                    if (pool.TryGetValue(r.make + "|" + r.model, out group))
+                    {
+                        var prices = group.Where(o => Math.Abs(o.year.Value - r.year.Value) <= 1 && o.id != r.id)
+                                          .Select(o => (double)o.price.Value).OrderBy(p => p).ToList();
+                        comps = prices.Count;
+                        if (prices.Count >= 4)
+                        {
+                            double med = prices.Count % 2 == 1 ? prices[prices.Count / 2]
+                                       : (prices[prices.Count / 2 - 1] + prices[prices.Count / 2]) / 2;
+                            typical = (int)med;
+                            pctBelow = Math.Round((med - r.price.Value) / med * 100, 1);
+                        }
+                    }
+                }
+                bool lowMiles = false; int? milesPerYear = null;
+                if (r.year.HasValue && r.mileage.HasValue && r.mileage > 0)
+                {
+                    int age = Math.Max(1, yearNow - r.year.Value);
+                    milesPerYear = r.mileage.Value / age;
+                    lowMiles = r.mileage.Value < 0.7 * age * AvgMilesPerYear;
+                }
+                var good = KeywordHits(text, Good, false);
+                var faults = KeywordHits(text, General, true);
+                Dictionary<string, List<string>> mk;
+                if (r.make != null && ByMake.TryGetValue(r.make, out mk))
+                    faults.AddRange(KeywordHits(text, mk, true).Select(n => r.make + ": " + n));
+                bool suspect = r.price.HasValue && r.price < 300;
+                bool drop = r.old_price.HasValue && r.price.HasValue && r.old_price > r.price;
+                double score = 0;
+                if (pctBelow.HasValue && pctBelow > 0) score += Math.Min(pctBelow.Value, 50);
+                if (lowMiles) score += 10;
+                if (drop) score += 5;
+                score += 4 * good.Count;
+
+                // ---- How long it's been for sale, price cuts, and a suggested opening offer ----
+                double now = Time.Now();
+                bool listedKnown = r.listed_at.HasValue;
+                double since = r.listed_at ?? r.first_seen;
+                double daysListed = Math.Max(0, (now - since) / 86400.0);
+                var hist = r.price_history ?? new List<PricePoint>();
+                int? firstPrice = hist.Count > 0 ? (int?)hist.Max(h => h.price) : null;
+                if (r.old_price.HasValue && (!firstPrice.HasValue || r.old_price > firstPrice)) firstPrice = r.old_price;
+                int totalDrop = firstPrice.HasValue && r.price.HasValue ? Math.Max(0, firstPrice.Value - r.price.Value) : 0;
+                int cuts = 0;
+                for (int i = 1; i < hist.Count; i++) if (hist[i].price < hist[i - 1].price) cuts++;
+                if (r.old_price.HasValue && r.price.HasValue && r.old_price > r.price && cuts == 0) cuts = 1;
+                bool quickSale = good.Contains("Quick sale");
+
+                // Rough guide: the longer it's sat, the more room to haggle. Faults are leverage too.
+                double disc = daysListed < 3 ? 3 : daysListed < 7 ? 6 : daysListed < 14 ? 10 : daysListed < 30 ? 14 : 18;
+                if (cuts > 0) disc += 3;           // already cutting the price = motivated seller
+                if (quickSale) disc += 3;
+                if (faults.Count > 0) disc += 5;
+                if (pctBelow.HasValue && pctBelow > 15) disc -= 5;   // already cheap, less room
+                disc = Math.Max(2, Math.Min(30, disc));
+                int? offer = null;
+                if (r.price.HasValue && r.price >= 300)
+                    offer = (int)(Math.Round(r.price.Value * (1 - disc / 100.0) / 50.0) * 50);
+                double haggle = Math.Min(daysListed, 45) / 45.0 * 20 + (cuts > 0 ? 6 : 0) + (quickSale ? 4 : 0) + (faults.Count > 0 ? 3 : 0);
+
+                output.Add(new Dictionary<string, object>
+                {
+                    {"id", r.id}, {"url", r.url}, {"title", r.title}, {"price", r.price}, {"old_price", r.old_price},
+                    {"mileage", r.mileage}, {"year", r.year}, {"make", r.make}, {"model", r.model},
+                    {"location", r.location}, {"img", r.img}, {"first_seen", r.first_seen}, {"last_seen", r.last_seen},
+                    {"description", r.description}, {"about", r.about ?? new List<string>()}, {"listed", r.listed},
+                    {"transmission", r.transmission}, {"fuel", r.fuel}, {"owners", r.owners},
+                    {"hidden", r.hidden}, {"starred", r.starred},
+                    {"typical_price", typical}, {"pct_below", pctBelow}, {"comparables", comps},
+                    {"low_mileage", lowMiles}, {"miles_per_year", milesPerYear},
+                    {"good_keywords", good}, {"faults", faults}, {"suspect_price", suspect}, {"price_drop", drop},
+                    {"deal_score", Math.Round(score, 1)},
+                    {"status", r.status ?? "available"}, {"listed_known", listedKnown}, {"listed_since", since},
+                    {"days_listed", Math.Round(daysListed, 1)}, {"price_cuts", cuts}, {"total_drop", totalDrop},
+                    {"first_price", firstPrice}, {"suggested_offer", offer}, {"offer_discount", Math.Round(disc)},
+                    {"haggle_score", Math.Round(haggle, 1)}, {"overall_score", Math.Round(score + haggle, 1)},
+                    {"last_checked", r.last_checked},
+                });
+            }
+            return output;
+        }
+    }
+}

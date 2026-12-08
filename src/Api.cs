@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+
+namespace CarDealFinder
+{
+    /// <summary>Answers the dashboard's requests. No network server: requests arrive through Edge (see UiWindow).</summary>
+    public static class Api
+    {
+        class Req { public string Method, Path; public Dictionary<string, string> Query = new Dictionary<string, string>(); public Dictionary<string, object> BodyDict; }
+
+        public static string Handle(string method, string target, Dictionary<string, object> body)
+        {
+            var r = new Req { Method = (method ?? "GET").ToUpperInvariant(), BodyDict = body ?? new Dictionary<string, object>() };
+            int qi = target.IndexOf('?');
+            r.Path = qi >= 0 ? target.Substring(0, qi) : target;
+            if (qi >= 0)
+                foreach (var part in target.Substring(qi + 1).Split('&'))
+                {
+                    var kv = part.Split(new[] { '=' }, 2);
+                    if (kv[0] != "") r.Query[Uri.UnescapeDataString(kv[0])] = kv.Length > 1 ? Uri.UnescapeDataString(kv[1]) : "";
+                }
+            string type; int status;
+            return Encoding.UTF8.GetString(Route(r, out type, out status));
+        }
+
+        static byte[] J(object o) { return Encoding.UTF8.GetBytes(Json.Write(o)); }
+
+        static Dictionary<string, object> BodyObj(Req r) { return r.BodyDict; }
+
+        static byte[] Route(Req r, out string type, out int status)
+        {
+            type = "application/json; charset=utf-8"; status = 200;
+            var w = App.Worker;
+            string key = r.Method + " " + r.Path;
+            switch (key)
+            {
+                case "GET /api/meta":
+                    var makes = App.Deals.Makes.ToDictionary(kv => kv.Key, kv => (object)kv.Value);
+                    return J(new Dictionary<string, object> {
+                        {"makes", makes}, {"faults", App.Deals.FaultsRaw}, {"settings", Settings.Load()}, {"demo", w.Demo},
+                        {"version", AppInfo.Version} });
+                case "POST /api/settings":
+                {
+                    var patch = BodyObj(r);
+                    var saved = Settings.Update(patch);
+                    if (patch.ContainsKey("refresh_minutes")) w.Reschedule();
+                    return J(new Dictionary<string, object> { {"ok", true}, {"settings", saved} });
+                }
+                case "GET /api/listings":
+                {
+                    var s = Settings.Load();
+                    int days = 14;
+                    string d;
+                    if (r.Query.TryGetValue("days", out d)) int.TryParse(d, out days);
+                    var rows = App.Store.All(days).Where(l => Deals.PassesSearchFilters(l, s)).ToList();
+                    return J(new Dictionary<string, object> { {"listings", App.Deals.Enrich(rows)} });
+                }
+                case "GET /api/status":
+                {
+                    var last = App.Store.LastRefresh();
+                    object lastObj = null;
+                    if (last != null)
+                        lastObj = new Dictionary<string, object> { {"id", last.id}, {"started", last.started},
+                            {"finished", last.finished}, {"found", last.found}, {"new", last.@new}, {"note", last.note} };
+                    return J(new Dictionary<string, object> { {"state", w.State}, {"message", w.Message},
+                        {"progress", w.Progress}, {"needs_login", w.NeedsLogin}, {"last", lastObj}, {"next_auto", w.NextAuto},
+                        {"refresh_minutes", Worker.RefreshEveryMin}, {"now", Time.Now()}, {"update", Updater.StatusObj()} });
+                }
+                case "POST /api/refresh":
+                {
+                    string f;
+                    var reason = w.RequestRefresh(r.Query.TryGetValue("force", out f) && f == "1");
+                    return J(new Dictionary<string, object> { {"queued", reason == null}, {"reason", reason} });
+                }
+                case "POST /api/login":
+                    w.Enqueue("login");
+                    return J(new Dictionary<string, object> { {"ok", true} });
+                case "POST /api/login_done":
+                    w.Enqueue("login_done");
+                    return J(new Dictionary<string, object> { {"ok", true} });
+                case "POST /api/notify":
+                {
+                    var d = BodyObj(r);
+                    object t, b;
+                    d.TryGetValue("title", out t); d.TryGetValue("body", out b);
+                    App.Notify(t as string ?? "Car Deal Finder", b as string ?? "");
+                    return J(new Dictionary<string, object> { {"ok", true} });
+                }
+                case "POST /api/mark":
+                {
+                    var d = BodyObj(r);
+                    object id, field, value;
+                    if (d.TryGetValue("id", out id) && d.TryGetValue("field", out field) && d.TryGetValue("value", out value))
+                        App.Store.Mark(id as string, field as string, Json.Dbl(value) != 0 || (value is bool && (bool)value));
+                    return J(new Dictionary<string, object> { {"ok", true} });
+                }
+                case "POST /api/update/check":
+                    Updater.Check(false);
+                    return J(Updater.StatusObj());
+                case "POST /api/update/install":
+                    System.Threading.ThreadPool.QueueUserWorkItem(_ => Updater.Install());
+                    return J(new Dictionary<string, object> { {"ok", true} });
+                case "POST /api/open_data_folder":
+                    App.OpenDataFolder();
+                    return J(new Dictionary<string, object> { {"ok", true} });
+            }
+            status = 404;
+            return J(new Dictionary<string, object> { {"error", "not found"} });
+        }
+    }
+}

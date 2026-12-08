@@ -1,0 +1,391 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+
+namespace CarDealFinder
+{
+    public static class App
+    {
+        public static string DataDir;
+        public static Deals Deals;
+        public static Store Store;
+        public static Worker Worker;
+        static Tray tray;
+        static bool noGuiMode;
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            var a = new HashSet<string>(args.Select(x => x.ToLowerInvariant()));
+            if (a.Contains("--selftest")) return Tests.SelfTest();
+            if (a.Contains("--updatetest"))
+            {
+                DataDir = Path.Combine(Path.GetTempPath(), "cdf-updatetest"); Directory.CreateDirectory(DataDir);
+                Settings.FilePath = Path.Combine(DataDir, "settings.json");
+                var r = Updater.Check(false);
+                Console.WriteLine("this version: " + AppInfo.Version + "  found: " + (r == null ? "none" : r.version + " sha=" + r.sha256));
+                Console.WriteLine("state: " + Updater.State + " " + Updater.Error);
+                if (r != null && a.Contains("--install")) { Updater.Install(); Thread.Sleep(3000); Console.WriteLine("after install: " + Updater.State + " " + Updater.Error); }
+                return 0;
+            }
+            if (a.Contains("--cdptest")) return Tests.BrowserTest(args.SkipWhile(x => x != "--cdptest").Skip(1).ToArray());
+            bool demo = a.Contains("--demo"), noGui = a.Contains("--nogui"), trayOnly = a.Contains("--tray");
+
+            bool created;
+            var mutex = new Mutex(true, "CarDealFinder_" + (demo ? "Demo" : "Main"), out created);
+            var showName = "CarDealFinder_Show_" + (demo ? "Demo" : "Main");
+            if (!created)
+            {
+                // Already running: ask that copy to show its window.
+                try { EventWaitHandle.OpenExisting(showName).Set(); } catch { }
+                return 0;
+            }
+            var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, showName);
+            new Thread(() => { while (true) { showEvent.WaitOne(); UiWindow.Open(); } }) { IsBackground = true }.Start();
+
+            DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CarDealFinder");
+            Directory.CreateDirectory(DataDir);
+            Log.FilePath = Path.Combine(DataDir, "log.txt");
+            Settings.FilePath = Path.Combine(DataDir, demo ? "settings-demo.json" : "settings.json");
+            try
+            {
+                Res.ExtractDataFiles(DataDir);
+                Deals = new Deals(Path.Combine(DataDir, "data"));
+                Store = new Store(Path.Combine(DataDir, demo ? "listings-demo.json" : "listings.json"), Deals);
+                Worker = new Worker(Store, DataDir, demo);
+                Worker.Start();
+                UiWindow.Prepare(DataDir);
+            }
+            catch (Exception e)
+            {
+                Log.Write("Startup failed: " + e);
+                if (!noGui) MessageBox.Show("Car Deal Finder couldn't start:\n\n" + e.Message, "Car Deal Finder",
+                                            MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return 1;
+            }
+            Log.Write("Car Deal Finder " + AppInfo.Version + " started (data in " + DataDir + ")");
+            if (!a.Contains("--uitest") && Environment.GetEnvironmentVariable("CDF_NO_UPDATES") != "1")
+                Updater.StartBackgroundChecks();
+
+            if (a.Contains("--uitest")) return Tests.UiTest();
+            noGuiMode = noGui;
+            if (noGui) { Thread.Sleep(Timeout.Infinite); return 0; }
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            tray = new Tray(demo);
+            if (!trayOnly) UiWindow.Open();
+            tray.FirstRunHint();
+            Application.Run();
+            Worker.Shutdown();
+            GC.KeepAlive(mutex);
+            return 0;
+        }
+
+        public static void Notify(string title, string body)
+        {
+            if (tray != null) tray.Notify(title, body);
+            else Log.Write("NOTIFY: " + title + " - " + body);
+        }
+
+        /// <summary>Close everything so the installer can replace this copy.</summary>
+        public static void QuitForUpdate()
+        {
+            try { Worker.Shutdown(); } catch { }
+            try { UiWindow.CloseWindow(); } catch { }
+            if (tray != null && !noGuiMode) tray.Quit();
+            else Environment.Exit(0);
+        }
+
+        public static void ShowError(string msg)
+        {
+            if (tray != null) tray.ShowError(msg);
+            else Log.Write("ERROR: " + msg);
+        }
+
+        public static void OpenDataFolder()
+        {
+            try { Process.Start("explorer.exe", "\"" + DataDir + "\""); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// Shows the dashboard in its own Edge app window, loaded from a file. The page talks to the app
+    /// through Edge's DevTools connection (a "binding"), so the app runs no web server of its own -
+    /// nothing for a firewall or security software to block.
+    /// </summary>
+    public static class UiWindow
+    {
+        static Browser b;
+        static readonly object Lk = new object();
+        static string pagePath, profile;
+        public static Browser Current { get { return b; } }
+
+        public static void Prepare(string dataDir)
+        {
+            var dir = Path.Combine(dataDir, "ui");
+            Directory.CreateDirectory(dir);
+            pagePath = Path.Combine(dir, "dashboard.html");
+            File.WriteAllBytes(pagePath, Res.Bytes("dashboard.html"));
+            profile = Path.Combine(dataDir, "AppWindow");
+        }
+
+        public static void Open() { ThreadPool.QueueUserWorkItem(_ => OpenNow()); }
+
+        public static bool IsOpen { get { var x = b; return x != null && x.Connected; } }
+
+        public static void CloseWindow()
+        {
+            lock (Lk) { if (b != null) { try { b.Close(); } catch { } b = null; } }
+        }
+
+        public static bool OpenNow()
+        {
+            lock (Lk)
+            {
+                try
+                {
+                    if (b != null && b.Connected)
+                    {
+                        try { b.Send("Page.bringToFront", null, 5000); return true; } catch { }
+                    }
+                    if (b != null) { try { b.Dispose(); } catch { } }
+                    b = new Browser();
+                    b.Event += OnEvent;
+                    b.LaunchApp(profile, new Uri(pagePath).AbsoluteUri);
+                    b.Send("Runtime.enable");
+                    b.Send("Runtime.addBinding", new Dictionary<string, object> { { "name", "cdfApi" } });
+                    return true;
+                }
+                catch (Exception e)
+                {
+                    Log.Write("Couldn't open the window: " + e);
+                    App.ShowError("Car Deal Finder couldn't open its window.\n\n" + e.Message +
+                        "\n\nIf this is a work computer, its security software may be blocking the app from controlling Edge.");
+                    return false;
+                }
+            }
+        }
+
+        static void OnEvent(string method, Dictionary<string, object> p)
+        {
+            if (method != "Runtime.bindingCalled" || (p.ContainsKey("name") ? p["name"] as string : "") != "cdfApi") return;
+            var req = Json.Obj(Json.Read(p["payload"] as string));
+            var id = Json.Int(req.ContainsKey("id") ? req["id"] : null) ?? 0;
+            string resp;
+            try
+            {
+                resp = Api.Handle(req.ContainsKey("method") ? req["method"] as string : "GET",
+                                  req.ContainsKey("path") ? req["path"] as string : "/",
+                                  req.ContainsKey("body") ? req["body"] as Dictionary<string, object> : null);
+            }
+            catch (Exception e)
+            {
+                Log.Write("Request failed: " + e);
+                resp = Json.Write(new Dictionary<string, object> { { "error", e.Message } });
+            }
+            var browser = b;
+            if (browser == null) return;
+            try { browser.Eval("window.__cdfResolve(" + id + "," + Json.Write(resp) + ")", 15000); }
+            catch (Exception e) { Log.Write("Couldn't answer the window: " + e.Message); }
+        }
+    }
+
+    /// <summary>The system-tray icon: keeps checking hourly after the window is closed, and shows notifications.</summary>
+    public class Tray
+    {
+        readonly NotifyIcon icon;
+        readonly Control ui;
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+        public Tray(bool demo)
+        {
+            ui = new Control();
+            ui.CreateControl();
+            icon = new NotifyIcon
+            {
+                Icon = new Icon(new MemoryStream(Res.Bytes("icon.ico"))),
+                Text = demo ? "Car Deal Finder (demo)" : "Car Deal Finder",
+                Visible = true,
+            };
+            var menu = new ContextMenuStrip();
+            var open = new ToolStripMenuItem("Open Car Deal Finder", null, (s, e) => UiWindow.Open());
+            open.Font = new Font(open.Font, FontStyle.Bold);
+            menu.Items.Add(open);
+            menu.Items.Add("Check Marketplace now", null, (s, e) => App.Worker.RequestRefresh(true));
+            var startup = new ToolStripMenuItem("Start with Windows") { CheckOnClick = true, Checked = StartupEnabled() };
+            startup.CheckedChanged += (s, e) => SetStartup(startup.Checked);
+            menu.Items.Add(startup);
+            menu.Items.Add("Open data folder", null, (s, e) => App.OpenDataFolder());
+            menu.Items.Add("Check for updates", null, (s, e) => ThreadPool.QueueUserWorkItem(_ =>
+            {
+                var r = Updater.Check(false);
+                if (r != null) Notify("Version " + r.version + " is available", "Open Car Deal Finder and click Update now.");
+                else if (Updater.State == "error") Notify("Couldn't check for updates", Updater.Error);
+                else Notify("You're up to date", "Car Deal Finder " + AppInfo.Version + " is the latest version.");
+            }));
+            menu.Items.Add(new ToolStripMenuItem("Version " + AppInfo.Version) { Enabled = false });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Quit", null, (s, e) => Quit());
+            icon.ContextMenuStrip = menu;
+            icon.DoubleClick += (s, e) => UiWindow.Open();
+            icon.BalloonTipClicked += (s, e) => UiWindow.Open();
+        }
+
+        public void Quit()
+        {
+            ui.BeginInvoke((Action)(() =>
+            {
+                icon.Visible = false;
+                try { App.Worker.Shutdown(); } catch { }
+                try { UiWindow.CloseWindow(); } catch { }
+                Application.Exit();
+            }));
+        }
+
+        public void Notify(string title, string body)
+        {
+            ui.BeginInvoke((Action)(() => icon.ShowBalloonTip(10000, title, body, ToolTipIcon.Info)));
+        }
+
+        public void ShowError(string msg)
+        {
+            ui.BeginInvoke((Action)(() => MessageBox.Show(msg, "Car Deal Finder", MessageBoxButtons.OK, MessageBoxIcon.Warning)));
+        }
+
+        public void FirstRunHint()
+        {
+            var flag = Path.Combine(App.DataDir, ".welcomed");
+            if (File.Exists(flag)) return;
+            try { File.WriteAllText(flag, DateTime.Now.ToString("o")); } catch { }
+            Notify("Car Deal Finder is running",
+                   "It keeps checking every hour from the tray, even after you close the window. Right-click the car icon to quit.");
+        }
+
+        static bool StartupEnabled()
+        {
+            try { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("CarDealFinder") != null; }
+            catch { return false; }
+        }
+
+        static void SetStartup(bool on)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+                {
+                    if (on) k.SetValue("CarDealFinder", "\"" + Application.ExecutablePath + "\" --tray");
+                    else k.DeleteValue("CarDealFinder", false);
+                }
+            }
+            catch (Exception e) { Log.Write("Couldn't change startup setting: " + e.Message); }
+        }
+    }
+
+    public static class Tests
+    {
+        public static int SelfTest()
+        {
+            int fails = 0;
+            Action<bool, string> check = (ok, what) => { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) fails++; };
+            var c = Parsing.ParseCard("£4,250£4,750\n2015 Volkswagen golf\nLeeds, United Kingdom\n82K miles");
+            check(c.price == 4250 && c.old_price == 4750 && c.title == "2015 Volkswagen golf" && c.mileage == 82000 && c.location == "Leeds, United Kingdom", "card parse");
+            var c2 = Parsing.ParseCard("Sponsored\n£995\n2009 Vauxhall Corsa 1.2 sxi\nHull\n110K km");
+            check(c2.price == 995 && c2.mileage == 68350 && c2.title.StartsWith("2009"), "card km + sponsored");
+            var d = Parsing.ParseDetail("Listed 3 hours ago in Leeds, United Kingdom\nAbout this vehicle\nDriven 82,000 miles\nManual transmission\nFuel type: Diesel\n2 owners\nSeller's description\nHead gasket gone, mayo under cap. FSH.\nSee less\nLocation is approximate");
+            check(d.description == "Head gasket gone, mayo under cap. FSH." && d.transmission == "manual" && d.fuel == "diesel" && d.owners == 2 && d.mileage == 82000 && d.listed == "3 hours ago", "detail parse");
+
+            check(Parsing.ParseAgo("3 weeks") == 21 * 86400 && Parsing.ParseAgo("over a week") == 7 * 86400
+                  && Parsing.ParseAgo("an hour") == 3600 && Parsing.ParseAgo("2 days") == 2 * 86400
+                  && Parsing.ParseAgo("a month") == 30 * 86400 && Parsing.ParseAgo("12 minutes") == 720, "listing age parse");
+            check(d.listed_ago_sec == 3 * 3600 && d.status == "available", "detail listed age + available");
+            var sold = Parsing.ParseDetail("2014 Ford Focus\nSold\n£2,500\nListed 5 weeks ago in York\nSeller's description\nNice car");
+            check(sold.status == "sold" && sold.price == 2500 && sold.listed_ago_sec == 35 * 86400, "detail sold + price");
+            var gone = Parsing.ParseDetail("This listing isn't available anymore");
+            check(gone.status == "sold", "removed listing counts as gone");
+
+            var dir = Path.Combine(Path.GetTempPath(), "cdf-selftest");
+            Res.ExtractDataFiles(dir);
+            var deals = new Deals(Path.Combine(dir, "data"));
+            var cases = new Dictionary<string, string> {
+                {"2014 VW Golf GTD", "Volkswagen|Golf"}, {"2016 BMW 320d M Sport", "BMW|3 Series"}, {"2012 Merc C220 cdi", "Mercedes-Benz|C-Class"},
+                {"2018 Range Rover Evoque", "Land Rover|Range Rover Evoque"}, {"2011 Mini Cooper S", "Mini|Cooper S"},
+                {"2015 Ford Fiesta Zetec", "Ford|Fiesta"}, {"2017 Toyota Yaris Cross", "Toyota|Yaris Cross"}, {"2013 Citroën C3 Picasso", "Citroen|C3 Picasso"} };
+            foreach (var kv in cases)
+            {
+                string mk, md; deals.DetectMakeModel(kv.Key, out mk, out md);
+                check(mk + "|" + md == kv.Value, "make/model " + kv.Key + " -> " + mk + "|" + md);
+            }
+            Func<string, string> faults = t => string.Join(",", Deals.KeywordHits(t, deals.General, true));
+            check(faults("One owner from new, cambelt done at 60k.") == "", "cambelt done is not a fault");
+            check(faults("Head gasket gone, mayo") == "Head gasket", "head gasket fault");
+            check(faults("no rust at all") == "", "no rust is not a fault");
+            check(faults("Rust on sills, needs welding").Contains("Rust"), "rust fault");
+            check(Deals.KeywordHits("DSG mechatronic fault", deals.ByMake["Volkswagen"], true).Count == 1, "VW DSG fault");
+            var s = Settings.Defaults();
+            s["location"] = "leeds"; s["radius_miles"] = 40; s["makes"] = new List<string> { "Ford" };
+            s["models"] = new Dictionary<string, object> { { "Ford", new List<string> { "Focus" } } };
+            var urls = Parsing.BuildSearchUrls(s);
+            foreach (var u in urls) Console.WriteLine("     " + u.Key + ": " + u.Value);
+            check(urls.Count == 3 && urls[0].Value.Contains("/marketplace/leeds/vehicles?") && urls[0].Value.Contains("radius=64")
+                  && urls[1].Value.Contains("sortBy=price_ascend") && urls[1].Value.Contains("minPrice=300")
+                  && urls[2].Value.Contains("query=Ford%20Focus"), "search URLs");
+            check(Updater.IsNewer("v1.2.0", "1.1.9") && !Updater.IsNewer("v1.0.0", "1.0.0") && Updater.IsNewer("1.0.10", "1.0.9")
+                  && !Updater.IsNewer("v0.9", "1.0.0") && Updater.IsNewer("v2", "1.9.9"), "version compare");
+            Console.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
+            return fails == 0 ? 0 : 1;
+        }
+
+        /// <summary>--demo --uitest : open the dashboard window (headless) and check it talks to the app.</summary>
+        public static int UiTest()
+        {
+            App.Worker.RequestRefresh(true);
+            Thread.Sleep(1500);
+            if (!UiWindow.OpenNow()) return 1;
+            var b = UiWindow.Current;
+            b.Send("Emulation.setDeviceMetricsOverride", new Dictionary<string, object> {
+                {"width", 1440}, {"height", 950}, {"deviceScaleFactor", 1}, {"mobile", false} });
+            b.Send("Page.reload");
+            Thread.Sleep(5000);
+            Console.WriteLine("count: " + b.Eval("document.querySelector('#count').textContent"));
+            Console.WriteLine("live: " + b.Eval("[...document.querySelectorAll('.live-stats div')].map(d=>d.innerText.replace(/\\n/g,' ')).join(' | ')"));
+            Console.WriteLine("js errors: " + b.Eval("window.__errs || 'none'"));
+            Console.WriteLine("status: " + b.Eval("document.querySelector('#statusTxt').textContent"));
+            b.Eval("document.querySelector('#refreshBtn').click()");
+            Thread.Sleep(2500);
+            Console.WriteLine("status after refresh: " + b.Eval("document.querySelector('#statusTxt').textContent"));
+            File.WriteAllBytes(Path.Combine(Path.GetTempPath(), "cdf-ui.png"), b.Screenshot());
+            b.Eval("document.querySelector('#tabs button[data-v=\"all\"]').click()");
+            Thread.Sleep(800);
+            Console.WriteLine("all tab: " + b.Eval("document.querySelector('#count').textContent"));
+            File.WriteAllBytes(Path.Combine(Path.GetTempPath(), "cdf-ui-all.png"), b.Screenshot());
+            b.Close();
+            return 0;
+        }
+
+        /// <summary>--cdptest searchUrl itemUrl : drive a real browser against given pages (for testing).</summary>
+        public static int BrowserTest(string[] args)
+        {
+            var profile = Path.Combine(Path.GetTempPath(), "cdf-cdptest");
+            var scraper = new Scraper(profile, Path.Combine(profile, "debug"));
+            try
+            {
+                scraper.Open(true);
+                var cards = scraper.Search(args[0], 2, new Random(1));
+                Console.WriteLine("cards: " + cards.Count);
+                foreach (var c in cards) Console.WriteLine("  " + Json.Write(c));
+                if (args.Length > 1) Console.WriteLine("detail: " + Json.Write(scraper.Details(args[1])));
+                return cards.Count > 0 ? 0 : 1;
+            }
+            finally { scraper.Close(); }
+        }
+    }
+}

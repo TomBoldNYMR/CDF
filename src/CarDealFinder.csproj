@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Open in Visual Studio 2022 (or run: dotnet build -c Release). Targets the .NET Framework built into Windows. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>CarDealFinder</AssemblyName>
+    <RootNamespace>CarDealFinder</RootNamespace>
+    <ApplicationIcon>Resources\icon.ico</ApplicationIcon>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Web.Extensions" />
+    <EmbeddedResource Include="Resources\dashboard.html" LogicalName="CarDealFinder.dashboard.html" />
+    <EmbeddedResource Include="Resources\faults.json" LogicalName="CarDealFinder.faults.json" />
+    <EmbeddedResource Include="Resources\makes_models.json" LogicalName="CarDealFinder.makes_models.json" />
+    <EmbeddedResource Include="Resources\icon.ico" LogicalName="CarDealFinder.icon.ico" />
+  </ItemGroup>
+</Project>

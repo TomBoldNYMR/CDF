@@ -1,0 +1,105 @@
+{
+  "_note": "Keywords are matched case-insensitively against the listing title and the seller's description. Add your own freely.",
+  "general": {
+    "Head gasket": ["head gasket", "headgasket", "hgf", "mayo", "water in oil", "oil in water", "white smoke", "overheating", "overheats"],
+    "Gearbox": ["gearbox", "gear box", "jumps out of gear", "crunches", "grinding gear", "no reverse", "no 5th", "no 6th", "selector"],
+    "Clutch": ["clutch slipping", "slipping clutch", "clutch needs", "clutch gone", "needs clutch", "dual mass", "dmf", "flywheel"],
+    "Timing belt/chain": ["timing belt", "cambelt", "cam belt", "timing chain", "chain rattle", "rattle on start", "jumped timing"],
+    "Turbo": ["turbo", "limp mode", "limp home", "boost", "whistling", "blue smoke"],
+    "DPF / EGR": ["dpf", "egr", "particulate", "adblue", "ad blue", "regen"],
+    "Engine knock / misfire": ["knock", "knocking", "misfire", "misfiring", "rough idle", "runs rough", "lumpy", "low compression", "seized", "blown engine", "engine gone", "needs engine"],
+    "Electrical": ["electrical fault", "electrics", "warning light", "engine light", "eml", "ecu", "immobiliser", "won't start", "wont start", "no start", "battery drain"],
+    "Suspension / steering": ["suspension", "spring broken", "broken spring", "shock", "knocking over bumps", "power steering", "steering rack", "wishbone", "drop link"],
+    "Brakes / ABS": ["abs light", "abs fault", "brakes need", "brake pipes", "seized caliper", "handbrake"],
+    "Rust / bodywork": ["rust", "rot", "corrosion", "sills", "welding", "needs weld", "dent", "scratch", "body work needed", "bodywork needed"],
+    "Air con": ["air con not", "aircon not", "a/c not", "needs regas", "air con needs"],
+    "Non-runner / project": ["non runner", "non-runner", "spares or repair", "spares/repair", "spares & repair", "project", "needs work", "mechanic special", "sold as seen", "trade sale", "for parts", "breaking"],
+    "MOT issues": ["no mot", "mot failed", "failed mot", "mot fail", "needs mot", "mot expired", "sorn"],
+    "Write-off (Cat)": ["cat s", "cat n", "cat c", "cat d", "category s", "category n", "insurance write off", "write off", "written off"]
+  },
+  "by_make": {
+    "Ford": {
+      "EcoBoost wet belt / coolant leak": ["ecoboost", "wet belt", "oil pump belt", "coolant loss", "losing coolant"],
+      "PowerShift auto gearbox": ["powershift", "judder", "auto gearbox fault"]
+    },
+    "Volkswagen": {
+      "DSG mechatronic": ["dsg", "mechatronic", "flashing gear", "pn flashing"],
+      "TSI timing chain / oil burning": ["tsi chain", "1.4 tsi", "oil consumption", "burning oil"]
+    },
+    "Audi": {
+      "S-tronic / DSG": ["s tronic", "s-tronic", "dsg", "mechatronic"],
+      "TFSI oil burning": ["tfsi", "burning oil", "oil consumption"]
+    },
+    "Skoda": {"DSG mechatronic": ["dsg", "mechatronic"]},
+    "Seat": {"DSG mechatronic": ["dsg", "mechatronic"]},
+    "BMW": {
+      "N47 timing chain": ["n47", "timing chain", "chain rattle"],
+      "VANOS / oil leaks": ["vanos", "rocker cover", "oil filter housing"]
+    },
+    "Mini": {
+      "Timing chain (N14/N18)": ["timing chain", "chain rattle", "n14", "n18"],
+      "High pressure fuel pump": ["fuel pump", "hpfp"]
+    },
+    "Vauxhall": {
+      "1.4 timing chain / thermostat": ["timing chain", "thermostat housing"],
+      "Easytronic gearbox": ["easytronic", "easytronic fault"]
+    },
+    "Nissan": {
+      "CVT gearbox": ["cvt", "whining", "judder"],
+      "1.2 DIG-T oil burning": ["dig-t", "burning oil"]
+    },
+    "Peugeot": {
+      "PureTech wet belt": ["puretech", "wet belt", "oil pressure light"],
+      "1.6 THP timing chain": ["thp", "timing chain"]
+    },
+    "Citroen": {
+      "PureTech wet belt": ["puretech", "wet belt", "oil pressure light"],
+      "EGS auto gearbox": ["egs", "etg6", "auto gearbox fault"]
+    },
+    "Renault": {
+      "EDC auto gearbox": ["edc", "auto gearbox fault"],
+      "Keycard / electrics": ["keycard", "card not detected"]
+    },
+    "Mercedes-Benz": {
+      "Injector seals / chuffing": ["injector", "chuffing", "black death"],
+      "Rust (arches/subframe)": ["rust", "subframe"]
+    },
+    "Land Rover": {
+      "Air suspension": ["air suspension", "suspension fault", "compressor"],
+      "Crankshaft (2.7/3.0 TDV6)": ["crank", "crankshaft", "spun bearing"]
+    },
+    "Mazda": {
+      "Rust (subframe/arches)": ["rust", "subframe"],
+      "Diesel DPF / oil dilution": ["dpf", "oil level rising"]
+    },
+    "Toyota": {
+      "D-4D injectors / oil burning": ["d4d", "d-4d", "injector", "burning oil"],
+      "Hybrid battery": ["hybrid battery", "hybrid system", "check hybrid"]
+    },
+    "Honda": {
+      "i-CTDi / i-DTEC DPF": ["dpf", "i-dtec", "i-ctdi"],
+      "CVT / i-SHIFT": ["cvt", "i-shift"]
+    },
+    "Hyundai": {"1.6 GDi engine": ["gdi", "engine knock"]},
+    "Kia": {"1.6 GDi engine": ["gdi", "engine knock"]},
+    "Fiat": {
+      "Dualogic gearbox": ["dualogic", "gearbox fault"],
+      "Power steering (City button)": ["power steering", "eps"]
+    },
+    "Volvo": {"D5 / DPF": ["dpf", "egr", "swirl"]},
+    "Jaguar": {"2.2 diesel DPF / timing": ["dpf", "timing chain"]},
+    "Dacia": {"1.2 TCe oil burning": ["tce", "burning oil"]},
+    "Suzuki": {"Rust": ["rust", "chassis"]},
+    "Smart": {"Gearbox actuator": ["actuator", "gearbox"]},
+    "Tesla": {"Battery / MCU": ["battery degradation", "mcu", "screen fault"]}
+  },
+  "good_keywords": {
+    "Full service history": ["full service history", "fsh", "fully serviced", "full history"],
+    "Long MOT": ["long mot", "12 months mot", "12 month mot", "year mot", "mot until", "fresh mot", "new mot"],
+    "One owner": ["one owner", "1 owner", "single owner"],
+    "Cambelt done": ["cambelt done", "cam belt done", "timing belt done", "belt changed", "new cambelt"],
+    "New clutch": ["new clutch", "clutch replaced", "clutch done"],
+    "Quick sale": ["quick sale", "need gone", "needs to go", "urgent sale", "moving abroad", "priced to sell"],
+    "ULEZ compliant": ["ulez", "ulez compliant"]
+  }
+}
