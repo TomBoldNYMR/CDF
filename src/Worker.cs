@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -317,6 +318,19 @@ namespace CarDealFinder
             Refresh();
         }
 
+        /// <summary>--benchtest: run one full check now, on this thread, and report timings.</summary>
+        public void BenchRefresh()
+        {
+            var sw = Stopwatch.StartNew();
+            firstResultsAt = -1; benchClock = sw;
+            Refresh();
+            Console.WriteLine("BENCH total=" + sw.Elapsed.TotalSeconds.ToString("0.0") + "s first_results=" +
+                              (firstResultsAt < 0 ? "n/a" : firstResultsAt.ToString("0.0") + "s") + " state=" + State + " " + Message);
+        }
+        Stopwatch benchClock;
+        double firstResultsAt = -1;
+        void MarkResults() { if (benchClock != null && firstResultsAt < 0) firstResultsAt = benchClock.Elapsed.TotalSeconds; }
+
         void Refresh()
         {
             NextAuto = Time.Now() + RefreshEveryMin * 60;
@@ -358,6 +372,7 @@ namespace CarDealFinder
                     if (store.Upsert(c, u.Key, now)) newIds.Add(c.id);
                 }
                 store.Commit();
+                MarkResults();
                 Thread.Sleep(rnd.Next(2000, 5000));
             }
 

@@ -35,6 +35,30 @@ namespace CarDealFinder
             get { try { return proc == null || proc.HasExited; } catch { return true; } }
         }
 
+        /// <summary>
+        /// If the process we started was only a launcher, find the real browser (the Edge process using our
+        /// profile that isn't a helper, i.e. has no --type=) and track that one instead.
+        /// </summary>
+        void AdoptRealBrowser(string profileDir)
+        {
+            if (!Exited || !IsWindows) return;
+            try
+            {
+                using (var q = new ManagementObjectSearcher(
+                    "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='msedge.exe' OR Name='chrome.exe'"))
+                    foreach (ManagementObject o in q.Get())
+                    {
+                        var cl = o["CommandLine"] as string;
+                        if (cl == null || cl.IndexOf(profileDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        if (cl.Contains("--type=")) continue;
+                        proc = Process.GetProcessById(Convert.ToInt32(o["ProcessId"]));
+                        Log.Write("Edge's launcher handed over to process " + proc.Id);
+                        return;
+                    }
+            }
+            catch (Exception e) { Log.Write("Couldn't find the real Edge process: " + e.Message); }
+        }
+
         public static string FindExecutable()
         {
             var env = Environment.GetEnvironmentVariable("CDF_BROWSER");
@@ -198,10 +222,17 @@ namespace CarDealFinder
                     if (sw.Elapsed.TotalSeconds > 40) { failure = "didn't start within 40 seconds"; break; }
                     if (Exited)
                     {
-                        Thread.Sleep(300);   // let the last output arrive
+                        // Exit code 0 is normal on many PCs: the msedge.exe we start is only a launcher that
+                        // hands over to the real browser process and quits. Keep waiting for the browser to
+                        // report it's ready. Any other exit code, or no browser after a while, is a real failure.
                         int code = -1; try { code = proc.ExitCode; } catch { }
-                        failure = "closed straight away (exit code " + code + ")";
-                        break;
+                        if (code != 0 || sw.Elapsed.TotalSeconds > 25)
+                        {
+                            Thread.Sleep(300);   // let the last output arrive
+                            failure = code == 0 ? "handed over to another process that never became ready (exit code 0)"
+                                                : "closed straight away (exit code " + code + ")";
+                            break;
+                        }
                     }
                     try
                     {
@@ -216,6 +247,7 @@ namespace CarDealFinder
                 }
                 if (failure == null)
                 {
+                    AdoptRealBrowser(profileDir);
                     if (failures.Count > 0) Log.Write("Edge started in '" + plan + "' mode after: " + string.Join("; ", failures));
                     break;
                 }

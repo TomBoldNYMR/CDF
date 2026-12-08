@@ -23,7 +23,9 @@ namespace CarDealFinder
     /// <summary>Turns Marketplace page text into data, and settings into Marketplace URLs.</summary>
     public static class Parsing
     {
-        public const string FB = "https://www.facebook.com";
+        // Facebook's address. CDF_FB_BASE points the app at a pretend Marketplace, for timing tests only.
+        public static readonly string FB = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CDF_FB_BASE"))
+            ? "https://www.facebook.com" : Environment.GetEnvironmentVariable("CDF_FB_BASE").TrimEnd('/');
         public const double MilesToKm = 1.609344;   // Facebook's radius URL parameter is in km
         const string VehiclesCategoryId = "807311116002614";
 

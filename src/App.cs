@@ -61,6 +61,15 @@ namespace CarDealFinder
                 Deals = new Deals(Path.Combine(DataDir, "data"));
                 Store = new Store(Path.Combine(DataDir, demo ? "listings-demo.json" : "listings.json"), Deals);
                 Worker = new Worker(Store, DataDir, demo);
+                if (args.Contains("--benchtest"))
+                {
+                    var st = Store.All(30).Count;
+                    Worker.BenchRefresh();
+                    Console.WriteLine("BENCH listings stored: before=" + st + " after=" + Store.All(30).Count +
+                                      " with details=" + Store.All(30).Count(l => l.details_done));
+                    Worker.Shutdown();
+                    return 0;
+                }
                 Worker.Start();
                 UiWindow.Prepare(DataDir);
             }
