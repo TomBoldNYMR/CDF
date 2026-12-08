@@ -104,6 +104,96 @@ namespace CarDealFinder
             return hits;
         }
 
+        static Dictionary<string, object> View(Dictionary<string, object> s)
+        {
+            object v; return s.TryGetValue("view", out v) ? Json.Obj(v) : new Dictionary<string, object>();
+        }
+
+        static bool VBool(Dictionary<string, object> v, string k, bool fallback)
+        {
+            object o; if (!v.TryGetValue(k, out o) || o == null) return fallback;
+            return o is bool ? (bool)o : o.ToString().ToLowerInvariant() == "true";
+        }
+
+        static List<string> VList(Dictionary<string, object> v, string k)
+        {
+            object o; return v.TryGetValue(k, out o) ? Json.Strings(o) : new List<string>();
+        }
+
+        static bool Has(Dictionary<string, object> r, string k) { object o; return r.TryGetValue(k, out o) && o is bool && (bool)o; }
+        static double Num(Dictionary<string, object> r, string k, double fallback = 0) { object o; return r.TryGetValue(k, out o) && o != null ? Json.Dbl(o, fallback) : fallback; }
+        static List<string> Strs(Dictionary<string, object> r, string k) { object o; return r.TryGetValue(k, out o) ? Json.Strings(o) : new List<string>(); }
+
+        /// <summary>Same rules as the dashboard's deal and fault filters (kept in settings.view).</summary>
+        public static bool MatchesView(Dictionary<string, object> r, Dictionary<string, object> s)
+        {
+            var v = View(s);
+            var tr = Settings.Str(s, "transmission"); var fuel = Settings.Str(s, "fuel");
+            var rt = r["transmission"] as string; var rf = r["fuel"] as string;
+            if (tr != "" && tr != "any" && rt != null && rt != tr) return false;
+            if (fuel != "" && fuel != "any" && rf != null && !rf.Contains(fuel)) return false;
+            if (VBool(v, "hideSuspect", true) && Has(r, "suspect_price")) return false;
+            var status = r["status"] as string;
+            if (VBool(v, "hideSold", true) && (status == "sold" || status == "pending")) return false;
+            int? minBelow = Json.Int(v.ContainsKey("minBelow") ? v["minBelow"] : null);
+            if (minBelow.HasValue && minBelow > 0 && !(r["pct_below"] != null && Num(r, "pct_below") >= minBelow.Value)) return false;
+            int? minDays = Json.Int(v.ContainsKey("minDays") ? v["minDays"] : null);
+            if (minDays.HasValue && minDays > 0 && Num(r, "days_listed") < minDays.Value) return false;
+            if (VBool(v, "lowMilesOnly", false) && !Has(r, "low_mileage")) return false;
+            if (VBool(v, "priceDropOnly", false) && !Has(r, "price_drop")) return false;
+            var goodKw = VList(v, "goodKw");
+            var good = Strs(r, "good_keywords");
+            if (goodKw.Count > 0 && !goodKw.Any(good.Contains)) return false;
+            var faults = Strs(r, "faults");
+            var mode = v.ContainsKey("faultMode") ? v["faultMode"] as string : "ignore";
+            var wanted = VList(v, "faults");
+            if (mode == "only")
+            {
+                if (wanted.Count == 0) { if (faults.Count == 0) return false; }
+                else if (!wanted.Any(faults.Contains)) return false;
+            }
+            if (mode == "hide" && faults.Count > 0) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Is this an exceptional deal worth pinning as a Top pick? Returns the reasons, or null.
+        /// Needs a reliable typical price (enough similar cars seen) so it doesn't cry wolf.
+        /// </summary>
+        public static List<string> TopPickReasons(Dictionary<string, object> r, string level)
+        {
+            if (level == "off") return null;
+            if ((r["status"] as string ?? "available") != "available" || Has(r, "suspect_price")) return null;
+            double below = r["pct_below"] != null ? Num(r, "pct_below") : double.NaN;
+            int comps = (int)Num(r, "comparables");
+            double days = Num(r, "days_listed");
+            int cuts = (int)Num(r, "price_cuts");
+            bool lowMiles = Has(r, "low_mileage");
+            bool quick = Strs(r, "good_keywords").Contains("Quick sale");
+            if (double.IsNaN(below) || comps < 4) return null;
+
+            bool hot;
+            switch (level)
+            {
+                case "strict":
+                    hot = below >= 25 && comps >= 6;
+                    break;
+                case "relaxed":
+                    hot = below >= 12 || (below >= 5 && (days >= 14 || cuts > 0 || lowMiles));
+                    break;
+                default: // balanced
+                    hot = below >= 18 || (below >= 10 && (days >= 14 || cuts > 0 || lowMiles || quick));
+                    break;
+            }
+            if (!hot) return null;
+            var why = new List<string> { Math.Round(below) + "% under typical (" + comps + " similar)" };
+            if (lowMiles) why.Add("low miles for its age");
+            if (days >= 14) why.Add("listed " + (days >= 60 ? Math.Floor(days / 30) + " months" : Math.Floor(days / 7) + " weeks"));
+            if (cuts > 0) why.Add(cuts == 1 ? "price already cut" : cuts + " price cuts");
+            if (quick) why.Add("seller wants a quick sale");
+            return why;
+        }
+
         /// <summary>Hard filters from the search settings (Facebook sometimes ignores its own).</summary>
         public static bool PassesSearchFilters(Listing r, Dictionary<string, object> s)
         {

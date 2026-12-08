@@ -50,6 +50,8 @@ namespace CarDealFinder
                     var patch = BodyObj(r);
                     var saved = Settings.Update(patch);
                     if (patch.ContainsKey("refresh_minutes")) w.Reschedule();
+                    if (patch.ContainsKey("top_picks") || patch.ContainsKey("view"))
+                        System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { w.UpdateTopPicks(); } catch { } });
                     return J(new Dictionary<string, object> { {"ok", true}, {"settings", saved} });
                 }
                 case "GET /api/listings":
@@ -59,7 +61,19 @@ namespace CarDealFinder
                     string d;
                     if (r.Query.TryGetValue("days", out d)) int.TryParse(d, out days);
                     var rows = App.Store.All(days).Where(l => Deals.PassesSearchFilters(l, s)).ToList();
-                    return J(new Dictionary<string, object> { {"listings", App.Deals.Enrich(rows)} });
+                    var enriched = App.Deals.Enrich(rows);
+                    var level = Settings.Str(s, "top_picks");
+                    if (level == "") level = "balanced";
+                    foreach (var e in enriched)
+                    {
+                        var why = Deals.MatchesView(e, s) ? Deals.TopPickReasons(e, level) : null;
+                        var l = App.Store.Get(e["id"] as string);
+                        e["is_hot"] = why != null;
+                        e["hot_reasons"] = why ?? new List<string>();
+                        e["hot_since"] = l != null ? l.hot_since : null;
+                        e["pick_dismissed"] = l != null && l.pick_dismissed;
+                    }
+                    return J(new Dictionary<string, object> { {"listings", enriched} });
                 }
                 case "GET /api/status":
                 {

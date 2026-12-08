@@ -146,6 +146,20 @@
   .age-line b{color:var(--ink);font-weight:600}
   .b.age{background:var(--gold-soft);color:var(--gold)}
   .b.status{background:var(--bad-soft);color:var(--bad)}
+  /* ----- top picks ----- */
+  .picks{margin-bottom:18px}
+  .picks-head{display:flex;align-items:baseline;gap:10px;margin:0 0 8px}
+  .picks-head h3{margin:0;font-size:15px}
+  .picks-head span{color:var(--muted);font-size:12.5px}
+  .lrow.hot{border-color:rgba(231,195,90,.55);background:linear-gradient(90deg,rgba(231,195,90,.09),var(--panel) 45%)}
+  .lrow.hot.newpick{animation:pickin 2.5s ease-out}
+  @keyframes pickin{0%{box-shadow:0 0 0 0 rgba(231,195,90,.7);transform:scale(.99)}40%{box-shadow:0 0 0 8px rgba(231,195,90,0);transform:none}100%{box-shadow:none}}
+  .why{font-size:12.5px;color:var(--gold)}
+  .why::before{content:"🔥 ";}
+  .list-head{display:flex;align-items:baseline;gap:10px;margin:4px 0 8px}
+  .list-head h3{margin:0;font-size:15px}
+  .list-head span{color:var(--muted);font-size:12.5px}
+  .picks-empty{color:var(--muted);font-size:12.5px;padding:10px 14px;border:1px dashed var(--line);border-radius:var(--radius)}
   @media (max-width:1250px){.lrow{grid-template-columns:96px minmax(0,1fr) 150px 86px}.lrow .lage{display:none}.thumb{width:96px}}
   @media (max-width:820px){.layout{grid-template-columns:1fr}aside{position:static;height:auto}.save-bar{position:sticky;width:auto}}
 </style>
@@ -301,11 +315,18 @@
       <div class="live-sub" id="liveSub">Every car that matches everything you've set, updated automatically.</div>
     </div>
     <div class="live-stats">
-      <div><b id="lvMatches">0</b><span>perfect matches</span></div>
+      <div><b id="lvPicks" style="color:var(--gold)">0</b><span>🔥 top picks</span></div>
+      <div><b id="lvMatches">0</b><span>matches</span></div>
       <div><b id="lvNew">0</b><span>new last check</span></div>
       <div><b id="lvAged">0</b><span>listed 2+ weeks</span></div>
       <div><b id="lvCountdown">--:--</b><span id="lvCountLbl">next check</span></div>
     </div>
+    <label class="live-freq">Top picks
+      <select id="topPicks" title="How exceptional a deal must be before it's pinned as a Top pick and you get a 🔥 notification">
+        <option value="strict">Strict</option><option value="balanced">Balanced</option>
+        <option value="relaxed">Relaxed</option><option value="off">Off</option>
+      </select>
+    </label>
     <label class="live-freq">Check every
       <select id="refreshMinutes"><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option></select>
     </label>
@@ -378,6 +399,7 @@ function fillForm(){
   $("#hideSold").checked = v.hideSold !== false;
   $("#minDays").value = v.minDays || "";
   $("#refreshMinutes").value = String(S.refresh_minutes || 60);
+  $("#topPicks").value = S.top_picks || "balanced";
   setSeg("faultMode", v.faultMode || "ignore");
   $("#goodKw").innerHTML = Object.keys(META.faults.good_keywords).map(k =>
     `<label class="chk"><input type="checkbox" value="${esc(k)}" ${ (v.goodKw||[]).includes(k) ? "checked":""}> ${esc(k)}</label>`).join("");
@@ -515,20 +537,22 @@ function badgeList(r){
   r.good_keywords.forEach(k => badges.push(`<span class="b kw">${esc(k)}</span>`));
   r.faults.forEach(f => badges.push(`<span class="b fault">⚠ ${esc(f.includes(": ") ? f.split(": ")[1] : f)}</span>`));
   const s = statusBadge(r); if (s) badges.unshift(s);
+  if (r.is_hot && !r.pick_dismissed && S.top_picks !== "off") badges.unshift(`<span class="b kw" title="${esc(r.hot_reasons.join(" · "))}">🔥 Top pick</span>`);
   return badges;
 }
-function row(r, fresh){
+function row(r, fresh, pick){
   const isNew = r.first_seen * 1000 > lastVisit;
   const meta = [r.mileage ? r.mileage.toLocaleString("en-GB") + " miles" : null,
                 r.miles_per_year ? r.miles_per_year.toLocaleString("en-GB") + "/yr" : null,
                 r.transmission, r.fuel, r.location ? r.location.replace(", United Kingdom","") : null].filter(Boolean);
   const agePct = Math.min(100, r.days_listed / 45 * 100);
-  const badges = badgeList(r);
-  return `<div class="lrow ${fresh?"fresh":""} ${r.status==="sold"?"gone":""}">
+  const badges = badgeList(r).filter(b => !(pick && b.includes("🔥 Top pick")));
+  return `<div class="lrow ${pick?"hot":""} ${pick && fresh?"newpick":""} ${!pick && fresh?"fresh":""} ${r.status==="sold"?"gone":""}">
     <div class="thumb ${r.img?"":"noimg"}" style="${r.img?`background-image:url('${esc(r.img)}')`:""}"></div>
     <div class="lmain">
       <div class="ltitle" title="${esc(r.title)}">${esc(r.title)}${isNew?'<span class="lnew">NEW</span>':""}</div>
       <div class="meta">${meta.map(esc).map(m=>`<span>${m}</span>`).join("")}</div>
+      ${pick && r.hot_reasons.length ? `<div class="why">${esc(r.hot_reasons.join(" · "))}</div>` : ""}
       ${badges.length?`<div class="badges">${badges.join("")}</div>`:""}
     </div>
     <div class="lage">
@@ -544,7 +568,8 @@ function row(r, fresh){
     <div class="lacts">
       <a href="${esc(r.url)}" target="_blank" rel="noopener">Open</a>
       <div><button title="Save" onclick="mark('${r.id}','starred',${r.starred?0:1})">${r.starred?"★":"☆"}</button>
-      <button title="Hide" onclick="mark('${r.id}','hidden',1)">✕</button></div>
+      ${pick ? `<button title="Not a top pick for me (keeps it in the list below)" onclick="mark('${r.id}','pick_dismissed',1)">✕</button>`
+             : `<button title="Hide" onclick="mark('${r.id}','hidden',1)">✕</button>`}</div>
     </div>
   </div>`;
 }
@@ -583,7 +608,19 @@ function render(){
   if (live) {
     const first = liveSeen === null;
     if (first) liveSeen = new Set();
-    g.innerHTML = rows.slice(0, 400).map(r => { const f = !first && !liveSeen.has(r.id); liveSeen.add(r.id); return row(r, f); }).join("");
+    const isPick = r => r.is_hot && !r.pick_dismissed && S.top_picks !== "off";
+    const picks = rows.filter(isPick).sort((a,b) => (b.hot_since||0) - (a.hot_since||0) || b.overall_score - a.overall_score);
+    const rest = rows.filter(r => !isPick(r));
+    const mk = (r, p) => { const f = !first && !liveSeen.has((p?"p":"r") + r.id); liveSeen.add((p?"p":"r") + r.id); return row(r, f, p); };
+    const picksHtml = S.top_picks === "off" ? "" : `<div class="picks">
+        <div class="picks-head"><h3>🔥 Top picks</h3><span>The stand-out deals among your matches. New ones also pop up as notifications.</span></div>
+        ${picks.length ? `<div class="rows">${picks.map(r => mk(r, true)).join("")}</div>`
+          : `<div class="picks-empty">None right now. Picks need enough similar cars to compare prices against, so they start appearing after a few checks.</div>`}
+      </div>`;
+    g.innerHTML = picksHtml + `<div class="list-head"><h3>All matches</h3><span>${rest.length} car${rest.length===1?"":"s"}</span></div>
+      <div class="rows">${rest.slice(0, 400).map(r => mk(r, false)).join("")}</div>`;
+    g.className = "";
+    $("#count").textContent = rows.length + (rows.length === 1 ? " car" : " cars") + " match everything";
     updateLiveStats(rows);
   } else {
     g.innerHTML = rows.slice(0, 400).map(card).join("");
@@ -596,6 +633,7 @@ function render(){
 function updateLiveStats(rows){
   rows = rows || visible();
   $("#lvMatches").textContent = rows.length;
+  $("#lvPicks").textContent = S.top_picks === "off" ? "–" : rows.filter(r => r.is_hot && !r.pick_dismissed).length;
   const since = LAST_ST && LAST_ST.last ? LAST_ST.last.started - 1 : Infinity;
   $("#lvNew").textContent = rows.filter(r => r.first_seen >= since).length;
   $("#lvAged").textContent = rows.filter(r => r.days_listed >= 14).length;
@@ -691,10 +729,14 @@ $("#saveBtn").onclick = async () => {
 // Deal/fault options apply instantly and are remembered.
 let viewTimer;
 for (const sel of ["#minBelow","#lowMilesOnly","#priceDropOnly","#hideSuspect","#hideSold","#minDays","#sort","#goodKw","#faultList","#faultMode"]) {
-  $(sel).addEventListener("change", () => { render(); clearTimeout(viewTimer); viewTimer = setTimeout(() => api("/api/settings", {view: readView()}), 400); });
+  $(sel).addEventListener("change", () => { render(); clearTimeout(viewTimer); viewTimer = setTimeout(async () => { await api("/api/settings", {view: readView()}); setTimeout(loadListings, 600); }, 400); });
 }
 $("#tabs").onclick = e => { const v = e.target.dataset.v; if (!v) return; VIEW = v; document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === v)); render(); };
 $("#refreshBtn").onclick = () => refreshNow(true);
+$("#topPicks").onchange = async e => {
+  S = (await api("/api/settings", {top_picks: e.target.value})).settings;
+  liveSeen = null; await loadListings();
+};
 $("#autoUpdate").onchange = e => api("/api/settings", {auto_update: e.target.checked});
 $("#checkUpdBtn").onclick = async () => {
   $("#updHint").textContent = "Checking…";

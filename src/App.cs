@@ -340,6 +340,21 @@ namespace CarDealFinder
                   && urls[2].Value.Contains("query=Ford%20Focus"), "search URLs");
             check(Updater.IsNewer("v1.2.0", "1.1.9") && !Updater.IsNewer("v1.0.0", "1.0.0") && Updater.IsNewer("1.0.10", "1.0.9")
                   && !Updater.IsNewer("v0.9", "1.0.0") && Updater.IsNewer("v2", "1.9.9"), "version compare");
+            Func<double, int, double, int, bool, Dictionary<string, object>> car = (below, comps, days, cuts, low) =>
+                new Dictionary<string, object> { {"status", "available"}, {"suspect_price", false}, {"pct_below", below},
+                    {"comparables", comps}, {"days_listed", days}, {"price_cuts", cuts}, {"low_mileage", low},
+                    {"good_keywords", new List<string>()}, {"faults", new List<string>()}, {"transmission", null}, {"fuel", null},
+                    {"price_drop", cuts > 0} };
+            check(Deals.TopPickReasons(car(20, 5, 1, 0, false), "balanced") != null, "top pick: 20% under");
+            check(Deals.TopPickReasons(car(12, 5, 21, 0, false), "balanced") != null, "top pick: 12% under + listed 3 weeks");
+            check(Deals.TopPickReasons(car(12, 5, 2, 0, false), "balanced") == null, "not a pick: 12% under, fresh");
+            check(Deals.TopPickReasons(car(40, 2, 1, 0, false), "balanced") == null, "not a pick: too few similar cars to trust");
+            check(Deals.TopPickReasons(car(20, 5, 1, 0, false), "strict") == null && Deals.TopPickReasons(car(26, 7, 1, 0, false), "strict") != null, "strict level");
+            check(Deals.TopPickReasons(car(30, 9, 1, 0, false), "off") == null, "picks off");
+            var vs = Settings.Defaults();
+            vs["view"] = new Dictionary<string, object> { {"faultMode", "hide"} };
+            var faulty = car(30, 9, 1, 0, false); faulty["faults"] = new List<string> { "Gearbox" };
+            check(!Deals.MatchesView(faulty, vs) && Deals.MatchesView(car(30, 9, 1, 0, false), vs), "filters respected (hide faulty)");
             Console.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
             return fails == 0 ? 0 : 1;
         }

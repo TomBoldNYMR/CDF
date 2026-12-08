@@ -10,7 +10,8 @@ namespace CarDealFinder
         public string id, url, title, location, img, found_by, description, listed, transmission, fuel, make, model;
         public int? price, old_price, mileage, year, owners;
         public double first_seen, last_seen;
-        public bool details_done, hidden, starred;
+        public bool details_done, hidden, starred, hot_notified, pick_dismissed;
+        public double? hot_since;
         public List<string> about = new List<string>();
         public double? listed_at, last_checked;
         public string status;
@@ -156,6 +157,7 @@ namespace CarDealFinder
                 if (!items.TryGetValue(id, out l)) return;
                 if (field == "hidden") l.hidden = value;
                 else if (field == "starred") l.starred = value;
+                else if (field == "pick_dismissed") l.pick_dismissed = value;
                 Save();
             }
         }
@@ -171,6 +173,26 @@ namespace CarDealFinder
                 });
                 Save();
             }
+        }
+
+        /// <summary>Record which listings are top picks now. Returns the ones never notified about before.</summary>
+        public List<string> UpdatePicks(HashSet<string> hotIds, double now)
+        {
+            var fresh = new List<string>();
+            lock (lk)
+            {
+                foreach (var l in items.Values)
+                {
+                    if (hotIds.Contains(l.id))
+                    {
+                        if (!l.hot_since.HasValue) l.hot_since = now;
+                        if (!l.hot_notified && !l.pick_dismissed) { l.hot_notified = true; fresh.Add(l.id); }
+                    }
+                    else l.hot_since = null;   // no longer qualifies (sold, price went up, filters changed)
+                }
+                Save();
+            }
+            return fresh;
         }
 
         public RefreshLog LastRefresh()

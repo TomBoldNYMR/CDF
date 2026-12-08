@@ -186,6 +186,35 @@ namespace CarDealFinder
 
         void Say(string msg) { Progress = msg; Log.Write(msg); }
 
+        /// <summary>Find Top picks among cars matching all your filters; notify about new ones.</summary>
+        public void UpdateTopPicks()
+        {
+            var s = Settings.Load();
+            var level = Settings.Str(s, "top_picks");
+            if (level == "") level = "balanced";
+            var rows = store.All(14).Where(l => !l.hidden && Deals.PassesSearchFilters(l, s)).ToList();
+            var enriched = App.Deals.Enrich(rows);
+            var hot = new Dictionary<string, Dictionary<string, object>>();
+            foreach (var e in enriched)
+                if (Deals.MatchesView(e, s))
+                {
+                    var why = Deals.TopPickReasons(e, level);
+                    if (why != null) { e["hot_reasons"] = why; hot[e["id"] as string] = e; }
+                }
+            var fresh = store.UpdatePicks(new HashSet<string>(hot.Keys), Time.Now());
+            if (fresh.Count == 0) return;
+            var best = fresh.Select(id => hot[id]).OrderByDescending(e => Json.Dbl(e["overall_score"])).ToList();
+            var top = best[0];
+            var price = Json.Int(top["price"]);
+            var offer = Json.Int(top["suggested_offer"]);
+            var line = (top["title"] as string) + " · £" + (price ?? 0).ToString("N0") +
+                       (offer.HasValue ? " (offer ~£" + offer.Value.ToString("N0") + ")" : "");
+            var reasons = string.Join(", ", Json.Strings(top["hot_reasons"]));
+            if (best.Count == 1) App.Notify("🔥 Top pick: " + line, reasons);
+            else App.Notify("🔥 " + best.Count + " new top picks", line + " — " + reasons);
+            Log.Write("Top picks: " + best.Count + " new");
+        }
+
         public void Shutdown() { try { scraper.Kill(); } catch { } }
 
         void Loop()
@@ -240,6 +269,7 @@ namespace CarDealFinder
                 DemoData.Generate(store, rnd, out f, out n);
                 Say("Demo: made " + n + " listings");
                 store.LogRefresh(started, f, n, "demo");
+                try { UpdateTopPicks(); } catch (Exception e) { Log.Write("Top picks failed: " + e); }
                 State = "idle";
                 return;
             }
@@ -305,6 +335,7 @@ namespace CarDealFinder
 
             scraper.Close();
             store.LogRefresh(started, found, newIds.Count, "");
+            try { UpdateTopPicks(); } catch (Exception e) { Log.Write("Top picks failed: " + e.Message); }
             State = "idle";
             Say("Done: " + found + " listings seen, " + newIds.Count + " new");
         }

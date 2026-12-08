@@ -36,6 +36,21 @@ The app opens on the **Live tracker** tab. It lists every car that matches every
 - The panel at the top shows how many cars match, how many arrived in the last check, how many have been listed for 2+ weeks, and a countdown to the next check.
 - **Check every** sets how often it checks: 15 min, 30 min, 1 hour (default) or 2 hours. Checking more often raises the risk to your Facebook account.
 
+### 🔥 Top picks
+
+Stand-out deals among your matches are pinned at the top of the Live tracker, and you get a 🔥 Windows notification the moment one turns up, even if the window is closed. Each pick says why it qualified, for example "26% under typical (6 similar) · listed 4 weeks · price already cut".
+
+Set how picky it is with the **Top picks** setting in the Live tracker:
+
+| Setting | Becomes a Top pick when it is… |
+|---|---|
+| **Strict** | 25% or more under the typical price, compared against at least 6 similar cars |
+| **Balanced** (default) | 18% or more under, or 10% or more under and also listed 2+ weeks, cut in price, low on miles or a quick sale |
+| **Relaxed** | 12% or more under, or 5% or more under with one of those extras |
+| **Off** | No Top picks and no 🔥 notifications |
+
+A car must also match all your filters, including the fault settings. Picks need at least 4 similar cars to compare prices against, so they start appearing after a few checks. Click ✕ on a pick to remove it from Top picks; it stays in the list below.
+
 Each car also shows:
 - **How long it's been for sale.** "Listed 3 weeks ago" comes from the listing itself. "First seen 2 days ago" is used when Facebook doesn't say. The bar fills up the longer it's been for sale.
 - **Price cuts** since the app first saw it.
