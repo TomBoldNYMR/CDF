@@ -32,7 +32,11 @@ namespace CarDealFinder
                 Console.SetOut(sw); Console.SetError(sw);
             }
             // Crash protection: log anything unexpected instead of the app silently dying.
-            AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write("Unexpected error: " + e.ExceptionObject);
+            AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+            {
+                Log.Write("Unexpected error: " + e.ExceptionObject);
+                if (e.IsTerminating) RestartAfterCrash();
+            };
             System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, e) => { Log.Write("Background error: " + e.Exception); e.SetObserved(); };
             try
             {
@@ -57,6 +61,11 @@ namespace CarDealFinder
 
             bool created;
             var mutex = new Mutex(true, "CarDealFinder_" + (demo ? "Demo" : "Main"), out created);
+            if (!created && a.Contains("--restarted"))
+            {   // the crashed copy may still be shutting down: wait for it
+                try { created = mutex.WaitOne(15000); } catch (AbandonedMutexException) { created = true; }
+            }
+            appMutex = mutex;
             var showName = "CarDealFinder_Show_" + (demo ? "Demo" : "Main");
             if (!created)
             {
@@ -86,6 +95,8 @@ namespace CarDealFinder
                 }
                 if (args.Contains("--benchtest"))
                 {
+                    if (Environment.GetEnvironmentVariable("CDF_TEST_STAR_ALL") == "1")
+                        foreach (var l in Store.All(60)) Store.Mark(l.id, "starred", true);
                     var st = Store.All(30).Count;
                     Worker.BenchRefresh();
                     var after = Store.All(30).Count; var detailed = Store.All(30).Count(l => l.details_done);
@@ -110,19 +121,57 @@ namespace CarDealFinder
 
             if (a.Contains("--uitest")) return Tests.UiTest();
             if (a.Contains("--logintest")) return Tests.LoginTest();
+            if (a.Contains("--reconnecttest")) return Tests.ReconnectTest();
             noGuiMode = noGui;
+            if (Environment.GetEnvironmentVariable("CDF_TEST_CRASH") == "1" && !a.Contains("--restarted"))
+                new Thread(() => { Thread.Sleep(3000); throw new InvalidOperationException("test crash"); }).Start();
             if (noGui) { Thread.Sleep(Timeout.Infinite); return 0; }
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             tray = new Tray(demo);
+            UiWindow.StartKeepAlive();
             if (!trayOnly) UiWindow.Open();
+            else UiWindow.OnResume();   // started in the tray: re-attach if its window is still open
             tray.FirstRunHint();
+            Tray.EnsureStartsWithWindows();
+            // When the PC wakes from sleep: reconnect the window and check soon (if it's within active hours).
+            Microsoft.Win32.SystemEvents.PowerModeChanged += (s, e) =>
+            {
+                if (e.Mode != Microsoft.Win32.PowerModes.Resume) return;
+                Log.Write("PC woke up");
+                UiWindow.OnResume();
+                Worker.OnResume();
+            };
             Application.Run();
             Worker.Shutdown();
             GC.KeepAlive(mutex);
             return 0;
         }
+
+        /// <summary>The app is about to crash: start a fresh copy (in the tray) - unless it keeps crashing.</summary>
+        public static void RestartAfterCrash()
+        {
+            try
+            {
+                if (DataDir == null || Environment.GetEnvironmentVariable("CDF_NO_RESTART") == "1") return;
+                var f = Path.Combine(DataDir, "restarts.txt");
+                var recent = File.Exists(f) ? File.ReadAllLines(f).Select(x => Json.Dbl(x)).Where(t => Time.Now() - t < 600).ToList() : new List<double>();
+                if (recent.Count >= 3) { Log.Write("Crashed 3 times in 10 minutes - not restarting"); return; }
+                recent.Add(Time.Now());
+                File.WriteAllLines(f, recent.Select(t => t.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                try { if (appMutex != null) appMutex.ReleaseMutex(); } catch { }
+                var self = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                var psi = Environment.OSVersion.Platform == PlatformID.Win32NT
+                    ? new ProcessStartInfo(self, "--tray --restarted") : new ProcessStartInfo("mono", "\"" + self + "\" --tray --restarted --nogui");
+                psi.UseShellExecute = false;
+                Process.Start(psi);
+                Log.Write("Restarted after a crash");
+            }
+            catch (Exception e) { Log.Write("Couldn't restart: " + e.Message); }
+        }
+
+        static Mutex appMutex;
 
         public static void Notify(string title, string body) { Notify(title, body, null); }
 
@@ -188,6 +237,58 @@ namespace CarDealFinder
 
         public static bool IsOpen { get { var x = b; return x != null && x.Connected; } }
 
+        static volatile bool wanted;   // the window was open, so keep it connected
+
+        /// <summary>Connect to the dashboard window if it's open. Returns true if connected.</summary>
+        static bool Reattach()
+        {
+            var nb = new Browser();
+            if (!nb.AttachToExisting(profile, "dashboard.html")) return false;
+            var old = b;
+            nb.Event += OnEvent;
+            try
+            {
+                nb.Send("Runtime.enable");
+                try { nb.Send("Runtime.addBinding", new Dictionary<string, object> { { "name", "cdfApi" } }); } catch { }
+            }
+            catch { return false; }
+            b = nb;
+            wanted = true;
+            if (old != null && old != nb) { try { old.DropConnection(); } catch { } }
+            Log.Write("Re-attached to the dashboard window");
+            // nudge the page so it asks for fresh data straight away
+            try { nb.Eval("window.__cdfReconnected && window.__cdfReconnected()", 5000); } catch { }
+            return true;
+        }
+
+        /// <summary>
+        /// Every few seconds: if the link to the window dropped (sleep, Edge hiccup) but the window is still
+        /// there, quietly re-attach. If you closed the window, leave it closed - the app keeps running in the tray.
+        /// </summary>
+        public static void StartKeepAlive()
+        {
+            new Thread(() =>
+            {
+                while (true)
+                {
+                    Thread.Sleep(4000);
+                    try
+                    {
+                        var x = b;
+                        if (!wanted || loginActive || (x != null && x.Connected)) continue;
+                        lock (Lk) { if (!Reattach()) { Thread.Sleep(6000); if (!Reattach()) wanted = false; } }
+                    }
+                    catch { }
+                }
+            }) { IsBackground = true, Name = "ui-keepalive" }.Start();
+        }
+
+        /// <summary>After the PC wakes up: reconnect the window if it's open.</summary>
+        public static void OnResume()
+        {
+            ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(5000); lock (Lk) { if (!IsOpen) Reattach(); } });
+        }
+
         /// <summary>
         /// Raise the app window above other programs. Windows won't let a background program steal
         /// focus, but restoring a window from minimised always brings it forward - so minimise, then restore.
@@ -210,7 +311,7 @@ namespace CarDealFinder
 
         public static void CloseWindow()
         {
-            lock (Lk) { if (b != null) { try { b.Close(); } catch { } b = null; } }
+            lock (Lk) { wanted = false; if (b != null) { try { b.Close(); } catch { } b = null; } }
         }
 
         public static bool OpenNow()
@@ -223,12 +324,16 @@ namespace CarDealFinder
                     {
                         try { BringToFront(b); return true; } catch { }
                     }
+                    // Is the dashboard window already open (from before sleep, or a previous run of the app)?
+                    // Then re-attach to it instead of opening a second one.
+                    if (Reattach()) { try { BringToFront(b); } catch { } return true; }
                     if (b != null) { try { b.Dispose(); } catch { } }
                     b = new Browser();
                     b.Event += OnEvent;
                     b.LaunchApp(profile, new Uri(pagePath).AbsoluteUri);
                     b.Send("Runtime.enable");
                     b.Send("Runtime.addBinding", new Dictionary<string, object> { { "name", "cdfApi" } });
+                    wanted = true;
                     return true;
                 }
                 catch (Exception e)
@@ -479,6 +584,25 @@ namespace CarDealFinder
                    "It keeps checking every hour from the tray, even after you close the window. Right-click the car icon to quit.");
         }
 
+        /// <summary>
+        /// Run in the background from when Windows starts (once, as a default - if you turn it off in the
+        /// tray menu it stays off).
+        /// </summary>
+        public static void EnsureStartsWithWindows()
+        {
+            try
+            {
+                var flag = Path.Combine(App.DataDir, ".startup-default-applied");
+                if (File.Exists(flag)) return;
+                File.WriteAllText(flag, DateTime.Now.ToString("o"));
+                if (StartupEnabled()) return;
+                SetStartup(true);
+                App.Notify("Car Deal Finder now runs in the background",
+                    "It starts with Windows and keeps checking from the tray. You can turn this off in the tray menu (Start with Windows).");
+            }
+            catch { }
+        }
+
         static bool StartupEnabled()
         {
             try { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("CarDealFinder") != null; }
@@ -630,6 +754,29 @@ namespace CarDealFinder
             b.Close();
             bool ok = allCount.Contains("car") && errs == "none";
             Console.WriteLine(ok ? "UITEST PASS" : "UITEST FAIL (count='" + allCount + "', js errors=" + errs + ")");
+            return ok ? 0 : 1;
+        }
+
+        /// <summary>--demo --reconnecttest : drop the window's connection (like sleep) and check it heals.</summary>
+        public static int ReconnectTest()
+        {
+            UiWindow.StartKeepAlive();
+            if (!UiWindow.OpenNow()) return 1;
+            Thread.Sleep(5000);
+            var b1 = UiWindow.Current;
+            Console.WriteLine("before: " + b1.Eval("document.querySelector('#count').textContent"));
+            b1.DropConnection();                       // what a PC going to sleep does to the link
+            Thread.Sleep(1500);
+            Console.WriteLine("dropped; connected=" + UiWindow.IsOpen);
+            for (int i = 0; i < 30 && !UiWindow.IsOpen; i++) Thread.Sleep(1000);
+            Thread.Sleep(6000);
+            var b2 = UiWindow.Current;
+            var status = b2.Eval("document.querySelector('#statusTxt').textContent") as string ?? "";
+            var count = b2.Eval("document.querySelector('#count').textContent") as string ?? "";
+            Console.WriteLine("after: connected=" + UiWindow.IsOpen + " count='" + count + "' status='" + status + "'");
+            bool ok = UiWindow.IsOpen && count.Contains("car") && !status.Contains("Reconnecting");
+            b2.Close();
+            Console.WriteLine(ok ? "RECONNECTTEST PASS" : "RECONNECTTEST FAIL");
             return ok ? 0 : 1;
         }
 

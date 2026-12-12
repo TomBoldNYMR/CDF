@@ -376,6 +376,35 @@ namespace CarDealFinder
             new Thread(ReceiveLoop) { IsBackground = true, Name = "cdp-ui" }.Start();
         }
 
+        /// <summary>
+        /// Re-attach to an already-open page in the Edge using this profile (e.g. the dashboard window after the
+        /// PC woke from sleep, or after the app restarted). Returns false if there's no such window.
+        /// </summary>
+        public bool AttachToExisting(string profileDir, string urlContains)
+        {
+            try
+            {
+                var lines = File.ReadAllLines(Path.Combine(profileDir, "DevToolsActivePort"));
+                int p;
+                if (lines.Length < 2 || !int.TryParse(lines[0].Trim(), out p)) return false;
+                foreach (var t in Json.Arr(Json.Read(HttpGet("http://127.0.0.1:" + p + "/json/list"))).Select(Json.Obj))
+                {
+                    var url = (t.ContainsKey("url") ? t["url"] as string : "") ?? "";
+                    var type = t.ContainsKey("type") ? t["type"] as string : "";
+                    if (type != "page" || url.IndexOf(urlContains, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    port = p; browserWsPath = lines[1].Trim();
+                    ws = Connect(t["webSocketDebuggerUrl"] as string);
+                    new Thread(ReceiveLoop) { IsBackground = true, Name = "cdp-ui" }.Start();
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>Test only: drop the connection, as happens when a PC goes to sleep.</summary>
+        public void DropConnection() { try { ws.Abort(); } catch { } }
+
         HashSet<string> PageIds()
         {
             try

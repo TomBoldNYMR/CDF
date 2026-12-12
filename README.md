@@ -57,6 +57,13 @@ To keep the risk to your Facebook account low, the app behaves like someone chec
 | Balanced (default) | 2 | 600 | about 3–4 minutes |
 | Fast | 3 (see Advanced) | 1,200 | about 2 minutes |
 
+## Runs in the background, keeps tracking
+
+- **In the background:** Car Deal Finder starts with Windows and runs in the tray (the car icon by the clock). It keeps checking even when its window is closed. You can turn **Start with Windows** off from the tray menu. If the app ever crashes, it restarts itself.
+- **After sleep:** when your PC wakes up, the app reconnects its window and catches up with a check if one was missed. If the dashboard ever loses touch with the app, it keeps retrying until it's back.
+- **Every car is followed until it's gone:** your saved cars, Top picks and matches are kept in `listings.json` in the data folder. It's reloaded each time the app starts. Each car is re-checked about once a day: whether it's still for sale, whether the price has changed and how long it's been listed. Cars aren't dropped just because they've slipped down the search results; they stay until they're confirmed sold or removed. Sold ones are shown as "Sold / removed" for a week.
+- **Alerts:** you get a notification when a saved car or Top pick **drops in price** or **sells**. Each car shows when it was last verified.
+
 ## When things go wrong
 
 The app is built to cope on its own:

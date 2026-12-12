@@ -431,6 +431,39 @@ namespace CarDealFinder
 
         void Say(string msg) { Progress = msg; Log.Write(msg); }
 
+        public volatile int RecheckDue, LastChanges;
+
+        /// <summary>Tell the user when a saved car or Top pick drops in price, or sells.</summary>
+        void ReportChanges()
+        {
+            var all = store.TakeChanges();
+            LastChanges = all.Count;
+            if (all.Count == 0) return;
+            Log.Write("Changes found by re-checks: " + string.Join("; ", all.Select(c => c.kind + " " + c.title + " " + c.from + "->" + c.to)));
+            var hot = new HashSet<string>(store.All(60).Where(l => l.hot_since.HasValue).Select(l => l.id));
+            var important = all.Where(c => (c.starred || hot.Contains(c.id)) && (c.kind == "drop" || c.kind == "sold")).ToList();
+            if (important.Count == 0) return;
+            Func<Store.Change, string> line = c => c.kind == "sold" ? c.title + " has sold or been removed"
+                : c.title + ": £" + (c.from ?? 0).ToString("N0") + " → £" + (c.to ?? 0).ToString("N0");
+            if (important.Count == 1)
+                App.Notify(important[0].kind == "sold" ? "Gone: a car you're tracking" : "📉 Price drop on a car you're tracking", line(important[0]));
+            else
+                App.Notify("📉 " + important.Count + " changes on cars you're tracking", string.Join("\n", important.Take(3).Select(line)));
+        }
+
+        /// <summary>After the PC wakes up: if a check was due while it slept, do one soon.</summary>
+        public void OnResume()
+        {
+            if (State == "running" || State == "login") return;
+            var s = Settings.Load();
+            if (!Human.IsActive(DateTime.Now, ActiveFrom(s), ActiveTo(s))) return;
+            if (NextAuto < Time.Now() + 5 * 60)
+            {
+                NextAuto = Time.Now() + 60 + new Random().Next(0, 180);
+                q.Add("noop");
+            }
+        }
+
         /// <summary>Find Top picks among cars matching all your filters; notify about new ones.</summary>
         public void UpdateTopPicks()
         {
@@ -742,15 +775,25 @@ namespace CarDealFinder
                             .OrderByDescending(l => newSetForOrder.Contains(l.id))
                             .ThenByDescending(l => l.first_seen)
                             .Take(limit).ToList();
-            int recheckLimit = Settings.Int(s, "recheck_limit") ?? 10;
-            double cutoff = Time.Now() - 20 * 3600;
+            // Re-check every car being tracked (saved, Top picks and matches) so each is verified about once a
+            // day: still for sale? price changed? The number per check adapts to how many are due and how many
+            // checks are left today, within today's page limit.
+            double cutoff = Time.Now() - Json.Dbl(Environment.GetEnvironmentVariable("CDF_RECHECK_HOURS"), 22) * 3600;
             var newSet = new HashSet<string>(newIds);
-            var stale = store.All(30)
-                .Where(l => l.status != "sold" && !l.hidden && !newSet.Contains(l.id) && (l.last_checked ?? 0) < cutoff
-                            && (l.starred || Deals.PassesSearchFilters(l, s)))
+            var hotIds = new HashSet<string>(store.All(60).Where(l => l.hot_since.HasValue).Select(l => l.id));
+            var due = store.All(60)
+                .Where(l => l.status != "sold" && !l.hidden && !newSet.Contains(l.id) && l.details_done &&
+                            (l.last_checked ?? 0) < cutoff && (l.starred || Deals.PassesSearchFilters(l, s)))
                 .OrderByDescending(l => l.starred)
-                .ThenBy(l => l.listed_at ?? l.first_seen)
-                .Take(recheckLimit).ToList();
+                .ThenByDescending(l => hotIds.Contains(l.id))
+                .ThenBy(l => l.last_checked ?? 0)
+                .ToList();
+            int checksLeftToday = Math.Max(1, (int)((DateTime.Now.Date + ActiveTo(s) - DateTime.Now).TotalMinutes / Math.Max(10, RefreshEveryMin)));
+            int pagesLeft = Math.Max(0, human.DailyPageCap - PageBudget.Used - todo.Count - 5);
+            int recheckLimit = Math.Min(pagesLeft, Math.Max(Settings.Int(s, "recheck_limit") ?? 10,
+                                        Math.Min(60, (int)Math.Ceiling(due.Count / (double)checksLeftToday))));
+            var stale = due.Take(recheckLimit).ToList();
+            RecheckDue = due.Count;
             var work = todo.Concat(stale).ToList();
             int saved = 0, recognised = 0;
             scraper.DetailsMany(work, human,
@@ -779,6 +822,7 @@ namespace CarDealFinder
             scraper.Close();
             store.LogRefresh(started, found, newIds.Count, "");
             try { UpdateTopPicks(); } catch (Exception e) { Log.Write("Top picks failed: " + e.Message); }
+            try { ReportChanges(); } catch (Exception e) { Log.Write("Change alerts failed: " + e.Message); }
             State = "idle";
             blocks = 0; errorsInARow = 0;
             if (capHit) { DailyLimitReached(s, human); return; }

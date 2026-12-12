@@ -26,6 +26,9 @@ document.cookie='datr=xyz; max-age=31536000; path=/'; location.href='/marketplac
         m = re.match(r"/marketplace/item/(\d+)/?", u.path)
         if m:
             i = int(m.group(1)) - 10**14; c = car(i); r = random.Random(i)
+            if flag('sold') and i % 5 == 0:
+                return self.send(b"<html><body><div role='main'><h2>This listing isn't available anymore</h2></div></body></html>", delay=0.3)
+            if flag('pricedrop') and i % 3 == 0: c['price'] = int(c['price'] * 0.85) // 50 * 50
             imgs = "".join(f'<img src="/img/{i}-{k}.jpg" width="200">' for k in range(5))
             weeks = r.randint(0, 8)
             body = f"""<html><body><div role="main">{imgs}<h1>{c['title']}</h1><div>£{c['price']:,}</div>

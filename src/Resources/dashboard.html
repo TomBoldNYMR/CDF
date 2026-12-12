@@ -584,7 +584,7 @@ function row(r, fresh, pick){
     <div class="lage">
       <b>${ageText(r)}</b>
       <div class="agebar" title="Longer on sale = more room to haggle"><i style="width:${agePct}%"></i></div>
-      <span>${esc(dropText(r)) || "&nbsp;"}</span>
+      <span>${esc(dropText(r)) || "&nbsp;"}${r.last_checked ? `<br>Verified ${ago(r.last_checked)}` : ""}</span>
     </div>
     <div class="lprice">
       <div class="p">${r.price_cuts && r.first_price ? `<s>${gbp(r.first_price)}</s>` : ""}${gbp(r.price)}</div>
@@ -686,7 +686,9 @@ function tick(){
   const at = new Date((st.next_auto - CLOCK_SKEW) * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
   cd.textContent = Math.floor(secs/60) + ":" + String(secs % 60).padStart(2, "0");
   lbl.textContent = "until next check";
-  const nextTxt = ` Next check around ${at}${st.next_note ? " (" + st.next_note + ")" : ""}.`;
+  const nextTxt = ` Next check around ${at}${st.next_note ? " (" + st.next_note + ")" : ""}.` +
+    (st.recheck_due ? ` ${st.recheck_due} tracked car${st.recheck_due === 1 ? "" : "s"} due a re-check.` : "") +
+    (st.last_changes ? ` ${st.last_changes} price/sold change${st.last_changes === 1 ? "" : "s"} found last check.` : "");
   sub.textContent = (st.last ? `Watching. Last checked ${ago(st.last.finished)}, ${st.last.found} listings looked at, ${st.last.new} new.`
                              : "Every car that matches everything you've set, updated automatically.") + nextTxt;
   if (secs > 5400) { const hh = Math.floor(secs/3600), mm = Math.floor(secs % 3600 / 60); cd.textContent = hh + "h " + mm + "m"; }
@@ -696,7 +698,14 @@ async function mark(id, field, value){ await api("/api/mark", {id, field, value}
 
 // ---------- status, refresh, alerts ----------
 async function poll(){
-  let st; try { st = await api("/api/status"); } catch(e){ $("#statusTxt").textContent = "Lost connection to Car Deal Finder. Close this window and open the app again."; $("#dot").className = "dot error"; return; }
+  let st;
+  try { st = await api("/api/status"); }
+  catch(e){
+    // Keep trying: the app re-attaches by itself (e.g. after the PC wakes from sleep).
+    $("#statusTxt").textContent = "Reconnecting to Car Deal Finder… If this doesn't clear, open Car Deal Finder from the Start menu.";
+    $("#dot").className = "dot error";
+    schedulePoll(5000); return;
+  }
   $("#dot").className = "dot " + st.state;
   LAST_ST = st; if (st.now) CLOCK_SKEW = st.now - Date.now()/1000; tick();
   if (st.page_cap) $("#pagesHint").textContent = `Facebook pages loaded today: ${st.pages_today} of ${st.page_cap}.`;
@@ -739,6 +748,8 @@ async function poll(){
   schedulePoll(st.state === "running" ? 3000 : 10000);
 }
 let lastDataVersion = null, pollTimer = null;
+// Called by the app after it re-attaches to this window: refresh everything straight away.
+window.__cdfReconnected = () => { lastRefreshId = null; lastDataVersion = null; loadListings().catch(()=>{}); schedulePoll(300); return true; };
 function schedulePoll(ms){ clearTimeout(pollTimer); pollTimer = setTimeout(poll, ms); }
 function alertNew(since){
   const v = readView();

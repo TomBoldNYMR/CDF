@@ -129,7 +129,7 @@ Section "Desktop shortcut" SecDesktop
   CreateShortCut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
 SectionEnd
 
-Section /o "Start with Windows (checks in the background)" SecStartup
+Section "Start with Windows (keeps checking in the background)" SecStartup
   WriteRegStr HKCU "${RUNKEY}" "CarDealFinder" '"$INSTDIR\${EXE}" --tray'
 SectionEnd
 
