@@ -1,0 +1,146 @@
+# Format:  Model | CODE from-to; CODE from-to | variant, variant, ...     ("now" = still made)
+# Generations use the names UK buyers use (chassis codes where common, otherwise Mk1/Mk2...).
+
+== Abarth
+124 Spider | ND 2016-2019 | 1.4 MultiAir, GT
+500 | Mk1 2008-2015; Series 4 2016-2024 | 135, 140, 145, 160, 165, Esseesse
+595 | Mk1 2012-2024 | Turismo, Competizione, Pista, Yamaha, Trofeo, 145, 160, 165, 180
+695 | Mk1 2010-2024 | Biposto, Rivale, Tributo Ferrari, Esseesse, 180
+Punto | Grande Punto 2007-2010; Punto Evo 2010-2015 | Esseesse, 1.4 T-Jet, SuperSport
+
+== Alfa Romeo
+147 | 937 2000-2010 | 1.6 TS, 2.0 TS, 1.9 JTD, 1.9 JTDm, GTA, Q2
+156 | 932 1997-2007 | 1.8 TS, 2.0 TS, 2.5 V6, 1.9 JTD, 2.4 JTD, GTA, Sportwagon
+159 | 939 2005-2011 | 1.75 TBi, 1.8 MPI, 2.2 JTS, 3.2 V6, 1.9 JTDm, 2.0 JTDm, 2.4 JTDm, Ti, Sportwagon
+Brera | 939 2005-2010 | 2.2 JTS, 3.2 V6, 2.4 JTDm, 1.75 TBi, S
+Giulia | 952 2016-now | 2.0, 2.2 D, Veloce, Quadrifoglio, Ti
+Giulietta | 940 2010-2020 | 1.4 TB, 1.4 MultiAir, 1.75 TBi, 1.6 JTDm, 2.0 JTDm, Cloverleaf, Veloce, Lusso
+GT | 937 2003-2010 | 1.8 TS, 2.0 JTS, 3.2 V6, 1.9 JTDm, Cloverleaf
+MiTo | 955 2008-2018 | 1.4, 1.4 TB, 1.4 MultiAir, 0.9 TwinAir, 1.3 JTDm, 1.6 JTDm, Cloverleaf, Veloce
+Spider | 916 1995-2006; 939 2006-2010 | 2.0 TS, 3.0 V6, 2.2 JTS, 3.2 V6, 2.4 JTDm
+Stelvio | 949 2017-now | 2.0, 2.2 D, Veloce, Quadrifoglio, Ti
+Tonale | Mk1 2022-now | 1.5 Hybrid, 1.3 PHEV, Veloce, Ti
+
+== Aston Martin
+DB7 | Mk1 1994-2004 | i6, Vantage, Volante, GT, GTA
+DB9 | Mk1 2004-2016 | Volante, GT, Carbon
+DB11 | Mk1 2016-2023 | V8, V12, AMR, Volante
+DBS | Mk1 2007-2012; Superleggera 2018-2024 | Volante, Superleggera, Carbon
+Rapide | Mk1 2010-2020 | S, AMR
+Vanquish | Mk1 2001-2007; Mk2 2012-2018; Mk3 2024-now | S, V12, Volante
+Vantage | AM 2005-2018; Mk2 2018-now | V8, V12, N400, N420, S, GT8, AMR, F1 Edition, Roadster
+
+== Audi
+A1 | 8X 2010-2018; GB 2018-now | 1.0 TFSI, 1.2 TFSI, 1.4 TFSI, 1.6 TDI, 2.0 TDI, S1, S line, Sportback, Citycarver
+A2 | 8Z 1999-2005 | 1.4, 1.4 TDI, 1.6 FSI, 1.2 TDI
+A4 Allroad | B8 2009-2016; B9 2016-now | 2.0 TDI, 3.0 TDI, 2.0 TFSI
+A5 | 8T 2007-2016; F5 2016-2024 | 1.8 TFSI, 2.0 TFSI, 3.2 FSI, 2.0 TDI, 2.7 TDI, 3.0 TDI, S5, RS5, S line, Sportback, Cabriolet
+A6 Allroad | C5 2000-2005; C6 2006-2011; C7 2012-2018; C8 2019-now | 2.5 TDI, 2.7 TDI, 3.0 TDI, 4.2
+A7 | 4G 2010-2018; 4K 2018-now | 3.0 TDI, 3.0 TFSI, BiTDI, S7, RS7, S line
+A8 | D2 1994-2002; D3 2002-2010; D4 2010-2017; D5 2017-now | 3.0 TDI, 4.2 TDI, 4.2, 6.0 W12, S8, L
+e-tron | GE 2019-2023 | 50, 55, S, Sportback
+Q2 | GA 2016-now | 1.0 TFSI, 1.4 TFSI, 1.5 TFSI, 1.6 TDI, 2.0 TDI, SQ2, S line
+Q3 | 8U 2011-2018; F3 2018-now | 1.4 TFSI, 2.0 TFSI, 2.0 TDI, 1.5 TFSI, RS Q3, S line, Sportback
+Q4 e-tron | F4 2021-now | 35, 40, 45, 50, Sportback
+Q5 | 8R 2008-2017; FY 2017-now | 2.0 TDI, 3.0 TDI, 2.0 TFSI, SQ5, S line, Sportback
+Q7 | 4L 2006-2015; 4M 2015-now | 3.0 TDI, 4.2 TDI, 6.0 TDI, SQ7, S line, e-tron
+Q8 | 4M 2018-now | 45 TDI, 50 TDI, 55 TFSI, SQ8, RS Q8, S line
+R8 | 42 2007-2015; 4S 2015-2024 | V8, V10, V10 Plus, Performance, Spyder
+RS3 | 8P 2011-2012; 8V 2015-2020; 8Y 2021-now | Sportback, Saloon
+RS4 | B5 2000-2001; B7 2006-2008; B8 2012-2015; B9 2018-now | Avant, Saloon, Cabriolet
+RS6 | C5 2002-2004; C6 2008-2010; C7 2013-2018; C8 2019-now | Avant, Performance, Saloon
+S4 | B5 1997-2001; B6 2003-2005; B7 2005-2008; B8 2009-2016; B9 2016-now | Avant, Saloon, Cabriolet, TDI
+S5 | 8T 2007-2016; F5 2016-2024 | Coupe, Sportback, Cabriolet, TDI
+
+== Bentley
+Bentayga | Mk1 2016-now | V8, W12, Hybrid, Speed, Azure, S
+Continental | GT Mk1 2003-2011; GT Mk2 2011-2018; GT Mk3 2018-now | GT, GTC, GT Speed, GT V8, GT V8 S, Supersports
+Flying Spur | Mk1 2005-2013; Mk2 2013-2019; Mk3 2019-now | V8, W12, Speed, Hybrid
+Mulsanne | Mk2 2010-2020 | Speed, Extended Wheelbase
+
+== BMW
+8 Series | E31 1989-1999; G14 2018-now; G15 2018-now; G16 2019-now | 840i, 840d, 850i, 850Ci, M850i, M8, Gran Coupe, Convertible
+i3 | I01 2013-2022 | REx, 94Ah, 120Ah, i3s
+i4 | G26 2021-now | eDrive35, eDrive40, M50
+iX | I20 2021-now | xDrive40, xDrive50, M60
+M2 | F87 2016-2021; G87 2023-now | Competition, CS
+X2 | F39 2018-2023; U10 2024-now | sDrive18i, sDrive20i, sDrive18d, xDrive20d, M35i
+X4 | F26 2014-2018; G02 2018-now | xDrive20d, xDrive30d, xDrive35d, M40i, M40d, X4 M
+X6 | E71 2008-2014; F16 2014-2019; G06 2019-now | xDrive30d, xDrive40d, xDrive35i, xDrive50i, M50d, X6 M
+X7 | G07 2019-now | xDrive30d, xDrive40d, xDrive40i, M50i, M60i
+
+== BYD
+Atto 3 | Mk1 2022-now | Design, Comfort
+Dolphin | Mk1 2023-now | Active, Boost, Comfort, Design
+Seal | Mk1 2023-now | Design, Excellence
+Seal U | Mk1 2024-now | DM-i, Comfort, Design
+
+== Cadillac
+CTS | Mk1 2002-2007; Mk2 2008-2014 | 2.8 V6, 3.6 V6, CTS-V, Sport Wagon
+Escalade | GMT800 2002-2006; GMT900 2007-2014; GMTK2XL 2015-2020 | ESV, Hybrid, Platinum
+SRX | Mk1 2004-2009; Mk2 2010-2016 | 3.6 V6, 4.6 V8, 2.8 Turbo
+
+== Chevrolet
+Aveo | T200 2003-2008; T250 2006-2011; T300 2011-2015 | 1.2, 1.4, 1.6, 1.3 VCDi
+Camaro | Mk5 2010-2015; Mk6 2016-2024 | 6.2 V8, SS, Convertible
+Captiva | C100 2006-2011; C140 2011-2015 | 2.0 VCDi, 2.2 VCDi, 2.4, 3.2 V6
+Corvette | C5 1997-2004; C6 2005-2013; C7 2014-2019; C8 2020-now | Z06, Grand Sport, Stingray, ZR1, Convertible
+Cruze | J300 2009-2015 | 1.6, 1.8, 1.4T, 2.0 VCDi, 1.7 VCDi
+Matiz | M200 2005-2010 | 0.8, 1.0
+Orlando | J309 2011-2015 | 1.8, 1.4T, 2.0 VCDi
+Spark | M300 2010-2015 | 1.0, 1.2
+
+== Chrysler
+300C | LX 2004-2011; LD 2011-2015 | 3.0 CRD, 3.5 V6, 5.7 Hemi, SRT8, Touring
+Grand Voyager | RS 2001-2007; RT 2008-2016 | 2.8 CRD, 3.3 V6, 3.8 V6, Stow n Go
+PT Cruiser | PT 2000-2010 | 1.6, 2.0, 2.4, 2.2 CRD, GT, Cabrio
+Ypsilon | Mk1 2011-2015 | 0.9 TwinAir, 1.2, 1.3 CRD
+
+== Citroen
+Berlingo | M49 1996-2008; B9 2008-2018; K9 2018-now | 1.6 HDi, 1.9 D, 1.6 BlueHDi, 1.5 BlueHDi, 1.2 PureTech, Multispace, XTR, Van
+C1 | Mk1 2005-2014; Mk2 2014-2022 | 1.0, 1.4 HDi, 1.2 PureTech, VTR, Airscape, Flair
+C2 | Mk1 2003-2009 | 1.1, 1.4, 1.6 VTS, 1.4 HDi, VTR, VTS
+C3 | Mk1 2002-2009; Mk2 2009-2016; Mk3 2016-2024; Mk4 2024-now | 1.1, 1.4, 1.6, 1.2 PureTech, 1.4 HDi, 1.6 HDi, 1.6 BlueHDi, 1.5 BlueHDi, Pluriel, Flair, Shine, VTR
+C3 Aircross | Mk1 2017-2024; Mk2 2024-now | 1.2 PureTech, 1.5 BlueHDi, 1.6 BlueHDi, Flair, Feel
+C3 Picasso | Mk1 2009-2017 | 1.4, 1.6, 1.6 HDi, 1.6 VTi
+C4 | Mk1 2004-2010; Mk2 2010-2018; Mk3 2020-now | 1.4, 1.6, 2.0, 1.6 HDi, 2.0 HDi, 1.2 PureTech, 1.5 BlueHDi, VTS, Coupe, e-C4
+C4 Cactus | Mk1 2014-2020 | 1.2 PureTech, 1.6 BlueHDi, 1.5 BlueHDi, Flair, Feel
+C4 Picasso | Mk1 2006-2013; Mk2 2013-2018 | 1.6 HDi, 2.0 HDi, 1.8, 1.6 THP, 1.6 BlueHDi, 2.0 BlueHDi, 1.2 PureTech
+C4 Grand Picasso | Mk1 2006-2013; Mk2 2013-2018 | 1.6 HDi, 2.0 HDi, 1.6 THP, 1.6 BlueHDi, 2.0 BlueHDi, 1.2 PureTech
+C5 | Mk1 2001-2008; Mk2 2008-2017 | 1.8, 2.0, 1.6 HDi, 2.0 HDi, 2.2 HDi, 2.7 HDi, 3.0 V6, Tourer, Exclusive
+C5 Aircross | Mk1 2018-now | 1.2 PureTech, 1.6 PureTech, 1.5 BlueHDi, 2.0 BlueHDi, Hybrid
+DS3 | Mk1 2010-2016 | 1.4, 1.6 VTi, 1.6 THP, 1.6 HDi, DSport, DStyle, Racing, Cabrio
+DS4 | Mk1 2011-2015 | 1.6 VTi, 1.6 THP, 1.6 HDi, 2.0 HDi, DSport, DStyle
+DS5 | Mk1 2012-2015 | 1.6 THP, 1.6 HDi, 2.0 HDi, Hybrid4, DSport, DStyle
+Dispatch | Mk1 1996-2006; Mk2 2007-2016; Mk3 2016-now | 1.6 HDi, 2.0 HDi, 1.6 BlueHDi, 2.0 BlueHDi, L1, L2, Enterprise
+Nemo | Mk1 2008-2017 | 1.4 HDi, 1.3 HDi, 1.4, Enterprise
+Relay | Mk2 2002-2006; Mk3 2006-now | 2.2 HDi, 2.0 BlueHDi, 2.2 BlueHDi, 3.0 HDi, L2H2, L3H2, Enterprise, Luton, Tipper
+Saxo | Mk1 1996-2003 | 1.1, 1.4, 1.6, 1.5 D, VTR, VTS, Furio
+Xsara Picasso | Mk1 1999-2010 | 1.6, 1.8, 2.0 HDi, 1.6 HDi, Desire, Exclusive
+
+== Cupra
+Ateca | Mk1 2018-now | 2.0 TSI, VZ2, VZ3
+Born | Mk1 2021-now | 58kWh, 77kWh, V1, V2, V3, VZ
+Formentor | Mk1 2020-now | 1.5 TSI, 2.0 TSI, VZ1, VZ2, VZ3, VZ5, e-Hybrid
+Leon | KL 2020-now | 1.5 TSI, 2.0 TSI, VZ1, VZ2, VZ3, e-Hybrid, Estate
+
+== Dacia
+Duster | Mk1 2010-2017; Mk2 2018-2024; Mk3 2024-now | 1.5 dCi, 1.6, 1.2 TCe, 1.0 TCe, 1.3 TCe, 1.5 Blue dCi, 4x4, Laureate, Prestige, Journey
+Jogger | Mk1 2022-now | 1.0 TCe, Hybrid 140, Essential, Expression, Extreme
+Logan | Mk1 2004-2012; Mk2 2013-2020; Mk3 2021-now | 1.4, 1.6, 1.5 dCi, 0.9 TCe, MCV, Van, Pick-up
+Sandero | Mk1 2008-2012; Mk2 2013-2020; Mk3 2021-now | 1.2, 1.4, 1.5 dCi, 0.9 TCe, 1.0 SCe, 1.0 TCe, Access, Essential, Comfort, Laureate
+Sandero Stepway | Mk1 2009-2012; Mk2 2013-2020; Mk3 2021-now | 1.5 dCi, 0.9 TCe, 1.0 TCe, Essential, Comfort, Prestige
+Spring | Mk1 2021-now | Essential, Expression, Extreme
+
+== Daihatsu
+Charade | G200 1993-2000; Mk8 2011-2013 | 1.0, 1.3, 1.5
+Copen | L880K 2003-2012 | 0.66 Turbo, 1.3, Roadster
+Sirion | M100 1998-2004; M300 2005-2013 | 1.0, 1.3, 1.5
+Terios | J100 1997-2005; J200 2006-2016 | 1.3, 1.5, 4x4
+
+== DS
+DS 3 | Mk1 2016-2019 | 1.2 PureTech, 1.6 THP, 1.6 BlueHDi, Performance, Cabrio
+DS 3 Crossback | Mk1 2019-2022 | 1.2 PureTech, 1.5 BlueHDi, E-Tense
+DS 4 | Mk1 2015-2018; Mk2 2021-now | 1.2 PureTech, 1.6 THP, 1.6 BlueHDi, 2.0 BlueHDi, Crossback, E-Tense
+DS 5 | Mk1 2015-2018 | 1.6 THP, 2.0 BlueHDi, Hybrid4
+DS 7 | Mk1 2018-now | 1.2 PureTech, 1.6 PureTech, 1.5 BlueHDi, 2.0 BlueHDi, E-Tense 4x4, Crossback

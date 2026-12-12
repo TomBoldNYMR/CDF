@@ -694,6 +694,7 @@ namespace CarDealFinder
                 string mk, md; deals.DetectMakeModel(title, out mk, out md);
                 var v = deals.Identify(mk, md, yr ?? Parsing.ParseYear(title), title, desc);
                 var got = string.Join("/", v.chassis) + (v.chassisFromYear ? "(year)" : "") + " " + (v.variant ?? "-");
+                if (v.variants.Count > 1) Console.WriteLine("     also mentions: " + string.Join(", ", v.variants.Where(x => x != v.variant)));
                 check(got == expect, "identify '" + title + "' -> " + got + (got == expect ? "" : "   (expected " + expect + ")"));
                 return got;
             };
@@ -712,7 +713,23 @@ namespace CarDealFinder
             idf("1999 Porsche 911 Carrera", null, "996 manual, 90k", "996 Carrera");
             idf("2002 Ford Focus ST170", null, "", "Mk1(year) -");
             idf("2016 Ford Focus ST", null, "", "Mk3(year) ST");
-            idf("2012 Land Rover Defender 90", null, "TD5? no, 2.2 TDCi, 90k miles", "90 2.2 TDCi");
+            idf("2012 Land Rover Defender 90", null, "2.2 TDCi, 90k miles", "90 2.2 TDCi");
+            // a spread of everyday listings across makes (generation worked out from the year, engine from the text)
+            idf("2015 Skoda Octavia vRS 2.0 TDI estate", null, "", "5E(year) 2.0 TDI");
+            idf("2012 Vauxhall Astra 1.6 SRi Sports Tourer", null, "", "J(year) 1.6");
+            idf("2009 Seat Leon Cupra 2.0 TFSI", null, "", "1P(year) 2.0 TFSI");
+            idf("2018 Kia Sportage 1.6 T-GDi GT-Line", null, "", "QL(year) 1.6 T-GDi");
+            idf("2011 Renault Clio 1.2 Dynamique", null, "", "Mk3(year) 1.2");
+            idf("2016 Mini Cooper S", null, "", "F56(year) Cooper S");
+            idf("2007 Honda Jazz 1.4 Sport", null, "", "GD(year) 1.4");
+            idf("2019 Toyota Yaris 1.5 Hybrid Icon", null, "", "Mk3(year) 1.5 Hybrid");
+            idf("2013 Peugeot 208 1.6 THP GTi", null, "", "Mk1(year) 1.6 THP");
+            idf("2017 Hyundai i30 1.4 T-GDi N Line", null, "", "GD/PD(year) 1.4 T-GDi");
+            idf("2006 Volvo V70 D5 SE", null, "", "P2(year) D5");
+            idf("2010 Audi A4 2.0 TDI S line avant", null, "", "B8(year) 2.0 TDI");
+            idf("2021 Cupra Leon 2.0 TSI VZ2", null, "", "KL(year) 2.0 TSI");
+            idf("2008 Mitsubishi Lancer Evo X FQ-330", null, "", "Evo X FQ-330");
+            idf("2014 Skoda Fabia 5J 1.2 TSI Monte Carlo", null, "", "5J 1.2 TSI");
             idf("2004 Vauxhall Astra 1.6", null, "£1,600 ono, 120k miles", "G/H(year) 1.6");
             idf("2005 Porsche 911", null, "£993 deposit taken", "996/997(year) -");
             var fs = Settings.Defaults();

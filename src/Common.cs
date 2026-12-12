@@ -85,7 +85,21 @@ namespace CarDealFinder
             foreach (var f in new[] { "faults.json", "makes_models.json", "variants.json" })
             {
                 var p = Path.Combine(dir, f);
-                if (!File.Exists(p)) File.WriteAllBytes(p, Bytes(f));
+                if (!File.Exists(p)) { File.WriteAllBytes(p, Bytes(f)); continue; }
+                if (f != "variants.json") continue;
+                // Newer built-in list of chassis codes and engines? Replace the old copy (kept as .bak).
+                try
+                {
+                    int mine = Json.Int(Json.Obj(Json.Read(File.ReadAllText(p))).ContainsKey("_version") ? Json.Obj(Json.Read(File.ReadAllText(p)))["_version"] : null) ?? 1;
+                    int bundled = Json.Int(Json.Obj(Json.Read(Text(f)))["_version"]) ?? 1;
+                    if (bundled > mine)
+                    {
+                        File.Copy(p, p + ".bak", true);
+                        File.WriteAllBytes(p, Bytes(f));
+                        Log.Write("Updated the chassis/engine list to version " + bundled + " (old copy kept as variants.json.bak)");
+                    }
+                }
+                catch (Exception e) { Log.Write("Couldn't check the chassis/engine list: " + e.Message); }
             }
         }
     }

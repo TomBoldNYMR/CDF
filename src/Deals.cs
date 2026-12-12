@@ -28,7 +28,12 @@ namespace CarDealFinder
         static readonly Regex FixedBefore = new Regex(@"\b(new|no|recent|replaced|fresh|brand new|not|never)\W+(\w+\W+){0,1}$");
 
         public class Gen { public string code; public int from, to; }
-        public class VariantInfo { public List<string> chassis = new List<string>(); public bool chassisFromYear; public string variant; }
+        public class VariantInfo
+        {
+            public List<string> chassis = new List<string>(); public bool chassisFromYear;
+            public List<string> variants = new List<string>();      // everything it mentions: "1.6 CDTi", "SRi", "Sports Tourer"
+            public string variant;                                    // the main one (an engine if there is one)
+        }
 
         public Dictionary<string, Dictionary<string, List<Gen>>> Chassis = new Dictionary<string, Dictionary<string, List<Gen>>>();
         public Dictionary<string, Dictionary<string, List<string>>> VariantNames = new Dictionary<string, Dictionary<string, List<string>>>();
@@ -71,6 +76,13 @@ namespace CarDealFinder
             return code.Length <= 2;
         }
 
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> rxCache =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, Regex>();
+        static bool Rx(string text, string pattern)
+        {
+            return rxCache.GetOrAdd(pattern, p => new Regex(p, RegexOptions.Compiled | RegexOptions.CultureInvariant)).IsMatch(text);
+        }
+
         static bool Found(string text, string name, string model)
         {
             string core;
@@ -82,13 +94,13 @@ namespace CarDealFinder
                 if (model == null) return false;
                 var mm = Flex(model) + @"(?:\W{1,3}[a-z]{1,2})?";   // allow one short word between: "astra h 1.6"
                 if (mk.Success)   // "Mk5 Golf", "Golf Mk5", "golf mk 5"
-                    return Regex.IsMatch(text, @"(?<![a-z0-9])(?:" + mm + @"\W{0,3}" + core + "|" + core + @"\W{0,3}" + mm + @")(?![a-z0-9])")
-                        || Regex.IsMatch(text, @"(?<![a-z0-9])" + core + @"(?![a-z0-9])");
-                return Regex.IsMatch(text, @"(?<![a-z0-9])(?:" + mm + @"\W{0,3}" + core + "|" + core + @"\W{1,3}" + mm + @")(?![a-z0-9])");
+                    return Rx(text, @"(?<![a-z0-9])(?:" + mm + @"\W{0,3}" + core + "|" + core + @"\W{0,3}" + mm + @")(?![a-z0-9])")
+                        || Rx(text, @"(?<![a-z0-9])" + core + @"(?![a-z0-9])");
+                return Rx(text, @"(?<![a-z0-9])(?:" + mm + @"\W{0,3}" + core + "|" + core + @"\W{1,3}" + mm + @")(?![a-z0-9])");
             }
             if (Regex.IsMatch(name, @"^[\d.\/]+$"))   // numbers: not a price, mileage, engine size in cc or power
-                return Regex.IsMatch(text, @"(?<![£$a-z0-9.,])" + core + @"(?![a-z0-9]|,\d|\s?(?:k\b|miles|mi\b|cc|bhp|hp|ps|reg|owners?|mpg|km))");
-            return Regex.IsMatch(text, @"(?<![a-z0-9])" + core + @"(?![a-z0-9])");
+                return Rx(text, @"(?<![£$a-z0-9.,])" + core + @"(?![a-z0-9]|,\d|\s?(?:k\b|miles|mi\b|cc|bhp|hp|ps|reg|owners?|mpg|km))");
+            return Rx(text, @"(?<![a-z0-9])" + core + @"(?![a-z0-9])");
         }
 
         static string BmwVariant(string text)
@@ -148,15 +160,21 @@ namespace CarDealFinder
             if (VariantNames.TryGetValue(make, out names))
                 foreach (var md in (model != null && names.ContainsKey(model) ? new[] { model } : names.Keys.ToArray()))
                     foreach (var n in names[md]) candidates.Add(new KeyValuePair<string, string>(n, md));
-            candidates = candidates.OrderByDescending(c => c.Key.Length).ToList();
-            foreach (var text in new[] { t, all })
-            {
-                foreach (var c in candidates)
-                    if (Found(text, c.Key, c.Value)) { r.variant = c.Key; break; }
-                if (r.variant == null && make == "BMW") r.variant = BmwVariant(text);
-                if (r.variant == null && make == "Mercedes-Benz") r.variant = MercVariant(text);
-                if (r.variant != null) break;
-            }
+            // Collect every variant mentioned (title and description), in the list's own order (engines first).
+            var order = candidates.Select((c, i) => new { c, i }).ToDictionary(x => x.c.Key + "|" + x.c.Value, x => x.i);
+            var hits = new List<KeyValuePair<string, string>>();
+            foreach (var c in candidates)
+                if (!hits.Any(h => h.Key.Equals(c.Key, StringComparison.OrdinalIgnoreCase)) && Found(all, c.Key, c.Value)) hits.Add(c);
+            // drop ones that are only part of a longer match ("Cooper" inside "Cooper S", "1.6" inside "1.6 TDI")
+            var hitNames = hits.Select(h => h.Key).ToList();
+            r.variants = hitNames.Where(n => !hitNames.Any(m => m.Length > n.Length &&
+                              Regex.IsMatch(m.ToLowerInvariant(), @"(?<![a-z0-9.])" + Regex.Escape(n.ToLowerInvariant()) + @"(?![a-z0-9])")))
+                              .OrderBy(n => order[n + "|" + hits.First(h => h.Key == n).Value]).Take(5).ToList();
+            if (make == "BMW") { var bv = BmwVariant(t) ?? BmwVariant(all); if (bv != null && !r.variants.Any(x => x.Equals(bv, StringComparison.OrdinalIgnoreCase))) r.variants.Insert(0, bv); }
+            if (make == "Mercedes-Benz") { var mv = MercVariant(t) ?? MercVariant(all); if (mv != null && !r.variants.Any(x => x.Equals(mv, StringComparison.OrdinalIgnoreCase))) r.variants.Insert(0, mv); }
+            // the main one: an engine/model code (has a digit) mentioned in the title, else any with a digit, else the first
+            r.variant = r.variants.FirstOrDefault(v => Regex.IsMatch(v, @"\d") && Found(t, v, model))
+                        ?? r.variants.FirstOrDefault(v => Regex.IsMatch(v, @"\d")) ?? r.variants.FirstOrDefault();
             return r;
         }
 
@@ -193,8 +211,14 @@ namespace CarDealFinder
         {
             make = null; model = null;
             var t = " " + Regex.Replace((title ?? "").ToLowerInvariant(), @"[^a-z0-9.+\-ëš ]", " ") + " ";
+            // The make named first wins ("Seat Leon Cupra" is a Seat; "Mini Cooper" isn't a Cooper).
+            int best = int.MaxValue;
             foreach (var p in makePatterns)
-                if (HasWord(t, p.Key)) { make = p.Value; break; }
+            {
+                if (!HasWord(t, p.Key)) continue;
+                int at = Regex.Match(t, @"(?<![a-z0-9])" + Regex.Escape(p.Key) + @"(?![a-z0-9])").Index;
+                if (at < best) { best = at; make = p.Value; }
+            }
             if (make == null) return;
             foreach (var m in Makes[make].OrderByDescending(x => x.Length))
                 if (HasWord(t, m.ToLowerInvariant())) { model = m; return; }
@@ -380,8 +404,8 @@ namespace CarDealFinder
                 }
                 if (chV.Count > 0)
                 {
-                    if (vi.variant == null) { if (!lenient && !Settings.Bool(s, "include_unknown_variant", false)) return false; }
-                    else if (!chV.Any(x => x.Equals(vi.variant, StringComparison.OrdinalIgnoreCase))) return false;
+                    if (vi.variants.Count == 0) { if (!lenient && !Settings.Bool(s, "include_unknown_variant", false)) return false; }
+                    else if (!chV.Any(x => vi.variants.Any(v => v.Equals(x, StringComparison.OrdinalIgnoreCase)))) return false;
                 }
             }
             return true;
@@ -510,7 +534,7 @@ namespace CarDealFinder
                     {"first_price", firstPrice}, {"suggested_offer", offer}, {"offer_discount", Math.Round(disc)},
                     {"haggle_score", Math.Round(haggle, 1)}, {"overall_score", Math.Round(score + haggle, 1)},
                     {"last_checked", r.last_checked},
-                    {"chassis", vi.chassis}, {"chassis_from_year", vi.chassisFromYear}, {"variant", vi.variant},
+                    {"chassis", vi.chassis}, {"chassis_from_year", vi.chassisFromYear}, {"variant", vi.variant}, {"variants", vi.variants},
                     {"compared_with", comparedWith},
                 });
             }

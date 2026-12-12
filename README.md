@@ -85,18 +85,21 @@ If any test fails, the release isn't published.
 
 ## Chassis codes and engines
 
-After you pick a make and model, you can also pick:
+This works for **all 520 models of all 51 makes**: about 1,100 generations and 3,400 engines and trims. After you pick a make and model, you can also pick:
 - **Chassis or generation,** shown with their years. For example BMW **E36 / E46 / E90 / F30**, VW Golf **Mk4 / Mk5**, Mercedes **W203 / W204**, Vauxhall Astra **G / H**, Mazda MX-5 **NA / NB**, Porsche **996 / 997** and Audi A4 **B6 / B7**.
-- **Engine or variant.** For example **318i, 320d, 320Cd, 330i, 330Ci**, C220, E320, Golf GTI / GTD, Focus ST and 1.9 TDI. The list also picks up engines it has seen on Marketplace for that make.
+- **More generations:** Skoda Octavia **1U / 1Z / 5E / NX**, Seat Leon **1M / 1P / 5F / KL**, Vauxhall Corsa **B–F**, Nissan Qashqai **J10 / J11 / J12**, Hyundai i30 **FD / GD / PD**, Volvo **P2 / P3 / SPA**, Toyota RAV4 **XA20–XA50** and Range Rover **L322 / L405 / L460**. Where a car has no well-known code it uses **Mk1, Mk2** and so on.
+- **Engine or variant.** For example **318i, 320d, 320Cd, 330i, 330Ci**, C220, E320, Golf GTI / GTD, Focus ST, 1.9 TDI, 1.6 CDTi, 1.0 EcoBoost, 1.2 TSI, 2.0 TFSI, D5, vRS, Cupra, SRi, Cooper S, Evo X and FQ-330. The list also picks up engines it has seen on Marketplace for that make.
 
 How it works:
 - **Chassis:** if the listing states it ("E46"), that's used. Otherwise it's worked out from the model and year, and the badge says "(by year)".
-- **Engine:** comes from the title or the seller's description. "320cd", "320 Cd" and "320CD" all count as 320Cd.
+- **Engine:** comes from the title or the seller's description. "320cd", "320 Cd" and "320CD" all count as 320Cd. A car can show more than one, such as "1.6 CDTi · SRi". Ticking either finds it.
 - **Cars that don't say which engine** are hidden, unless you tick **Also show cars that don't say which engine**. The app still opens their listings to find out.
 - **Extra Facebook searches** run for what you tick, such as "BMW E46" and "BMW 320Cd".
 - **Fairer prices:** a car is compared with others of the same engine (a 320Cd with other 320Cds) when there are enough of them.
 
-To add or change codes and engines, edit `variants.json` in the data folder, then restart the app.
+To add or change codes and engines, edit `variants.json` in the data folder, then restart the app. When an update brings a bigger built-in list, it replaces that file and keeps your old one as `variants.json.bak`. To stop your edits being replaced, set `"_version"` in your file to a high number, such as 99.
+
+The list is written in a short format in `tools/variants_*.txt` and built with `python3 tools/build_variants.py <version>`.
 
 ## Live tracker
 

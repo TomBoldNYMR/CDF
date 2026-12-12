@@ -463,7 +463,7 @@ function renderVariantPicker(make){
   const vars = new Set();
   models.forEach(md => ((data.variants || {})[md] || []).forEach(v => vars.add(v)));
   // engines seen on Marketplace for this make (e.g. ones not in the built-in list)
-  LISTINGS.filter(r => r.make === make && r.variant && (!ticked.length || ticked.includes(r.model))).forEach(r => vars.add(r.variant));
+  LISTINGS.filter(r => r.make === make && (!ticked.length || ticked.includes(r.model))).forEach(r => (r.variants || []).forEach(v => vars.add(v)));
   const selCh = ((S.chassis || {})[make]) || [], selV = ((S.variants || {})[make]) || [];
   selCh.forEach(c => { if (!gens.has(c)) gens.set(c, null); }); selV.forEach(v => vars.add(v));
   if (!gens.size && !vars.size) { box.innerHTML = ""; return; }
@@ -601,7 +601,8 @@ function badgeList(r){
   r.good_keywords.forEach(k => badges.push(`<span class="b kw">${esc(k)}</span>`));
   r.faults.forEach(f => badges.push(`<span class="b fault">⚠ ${esc(f.includes(": ") ? f.split(": ")[1] : f)}</span>`));
   const s = statusBadge(r); if (s) badges.unshift(s);
-  if (r.variant) badges.unshift(`<span class="b good" title="Engine / variant">${esc(r.variant)}</span>`);
+  (r.variants && r.variants.length ? r.variants.slice(0, 3) : (r.variant ? [r.variant] : [])).slice().reverse()
+    .forEach(v => badges.unshift(`<span class="b good" title="Engine / variant">${esc(v)}</span>`));
   if (r.chassis && r.chassis.length) badges.unshift(`<span class="b good" title="${r.chassis_from_year ? "Worked out from the model and year" : "Stated in the listing"}">${esc(r.chassis.join("/"))}${r.chassis_from_year ? " (by year)" : ""}</span>`);
   if (r.matches_search === false) badges.unshift(`<span class="b sus" title="Still tracked because you saved it">Outside your current search</span>`);
   if (r.is_hot && !r.pick_dismissed && S.top_picks !== "off") badges.unshift(`<span class="b kw" title="${esc(r.hot_reasons.join(" · "))}">🔥 Top pick</span>`);
