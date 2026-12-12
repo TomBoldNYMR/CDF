@@ -45,7 +45,7 @@ namespace CarDealFinder
                 while (true)
                 {
                     try { Check(true); } catch { }
-                    Thread.Sleep(TimeSpan.FromHours(6));
+                    Thread.Sleep(TimeSpan.FromMinutes(55 + new Random().Next(10)));   // about hourly, so updates land quickly
                 }
             }) { IsBackground = true, Name = "updater" }.Start();
         }
@@ -149,11 +149,15 @@ namespace CarDealFinder
                         notifiedVersion = info.version;
                         bool auto = Settings.Bool(Settings.Load(), "auto_update", true);
                         App.Notify("Car Deal Finder " + info.version + " is available",
-                            auto ? "It will install itself shortly, or click here to update now. Your settings and listings are kept."
+                            auto ? "Installing it automatically in a moment. The app will reopen by itself. Your settings and listings are kept."
                                  : "Click here to update now. Your settings and listings are kept.",
                             App.StartUpdate);
-                        if (auto && background) ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(60000); InstallWhenIdle(); });
+                        // Automatic updates: no asking. Found by the hourly check -> install a minute later (after any
+                        // Marketplace check finishes); found because you clicked "Check for updates" -> install now.
                     }
+                    // (outside the notice, so a later click or the next hourly check retries if an install failed)
+                    if (Settings.Bool(Settings.Load(), "auto_update", true))
+                        ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(background ? 60000 : 3000); InstallWhenIdle(); });
                     return info;
                 }
                 catch (Exception e)
