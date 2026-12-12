@@ -61,13 +61,18 @@ namespace CarDealFinder
                     int days = 14;
                     string d;
                     if (r.Query.TryGetValue("days", out d)) int.TryParse(d, out days);
-                    var rows = App.Store.All(days).Where(l => Deals.PassesSearchFilters(l, s)).ToList();
+                    // Saved cars always come along (for the Saved tab), even if your make/model/price filters
+                    // no longer match them; everything else must match the search filters.
+                    var rows = App.Store.All(days).Where(l => l.starred || Deals.PassesSearchFilters(l, s)).ToList();
+                    var inSearch = new HashSet<string>(rows.Where(l => Deals.PassesSearchFilters(l, s)).Select(l => l.id));
                     var enriched = App.Deals.Enrich(rows);
                     var level = Settings.Str(s, "top_picks");
                     if (level == "") level = "balanced";
                     foreach (var e in enriched)
                     {
-                        var why = Deals.MatchesView(e, s) ? Deals.TopPickReasons(e, level) : null;
+                        bool matchesSearch = inSearch.Contains(e["id"] as string);
+                        e["matches_search"] = matchesSearch;
+                        var why = matchesSearch && Deals.MatchesView(e, s) ? Deals.TopPickReasons(e, level) : null;
                         var l = App.Store.Get(e["id"] as string);
                         e["is_hot"] = why != null;
                         e["hot_reasons"] = why ?? new List<string>();

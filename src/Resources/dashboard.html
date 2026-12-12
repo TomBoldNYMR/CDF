@@ -506,10 +506,11 @@ function matches(r, v){
 function visible(){
   const v = readView();
   let rows = LISTINGS.filter(r => {
+    if (VIEW === "starred") return r.starred;          // saved cars always show here, whatever the filters
+    if (r.matches_search === false) return false;     // other tabs: only cars matching your search
     if (VIEW === "hidden") return r.hidden;
     if (VIEW === "live") return !r.hidden && matches(r, v);
     if (r.hidden) return false;
-    if (VIEW === "starred") return r.starred;
     if (VIEW === "new" && r.first_seen * 1000 <= lastVisit) return false;
     return matches(r, v);
   });
@@ -563,6 +564,7 @@ function badgeList(r){
   r.good_keywords.forEach(k => badges.push(`<span class="b kw">${esc(k)}</span>`));
   r.faults.forEach(f => badges.push(`<span class="b fault">⚠ ${esc(f.includes(": ") ? f.split(": ")[1] : f)}</span>`));
   const s = statusBadge(r); if (s) badges.unshift(s);
+  if (r.matches_search === false) badges.unshift(`<span class="b sus" title="Still tracked because you saved it">Outside your current search</span>`);
   if (r.is_hot && !r.pick_dismissed && S.top_picks !== "off") badges.unshift(`<span class="b kw" title="${esc(r.hot_reasons.join(" · "))}">🔥 Top pick</span>`);
   return badges;
 }
