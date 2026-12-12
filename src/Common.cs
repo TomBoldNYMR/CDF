@@ -174,7 +174,7 @@ namespace CarDealFinder
         {
             return new Dictionary<string, object>
             {
-                {"location", ""}, {"radius_miles", 500},
+                {"location", ""}, {"radius_miles", 500}, {"include_unknown_variant", true}, {"unknown_engine_v2", true},
                 {"min_price", null}, {"max_price", 8000},
                 {"min_mileage", null}, {"max_mileage", 120000},
                 {"min_year", 2008}, {"max_year", null},
@@ -195,7 +195,15 @@ namespace CarDealFinder
                     if (File.Exists(FilePath) || File.Exists(FilePath + ".bak"))
                     {
                         bool bak;
-                        foreach (var kv in SafeFile.Read(FilePath, t => Json.Obj(Json.Read(t)), out bak)) s[kv.Key] = kv.Value;
+                        var saved = SafeFile.Read(FilePath, t => Json.Obj(Json.Read(t)), out bak);
+                        foreach (var kv in saved) s[kv.Key] = kv.Value;
+                        // v1.8.1: cars that don't say their engine are now shown by default (badged "Engine not stated").
+                        // Most Marketplace titles don't, so hiding them left only a handful of cars.
+                        if (!saved.ContainsKey("unknown_engine_v2"))
+                        {
+                            s["include_unknown_variant"] = true; s["unknown_engine_v2"] = true;
+                            try { SafeFile.Write(FilePath, Json.Write(s)); } catch { }
+                        }
                     }
                 }
                 catch (Exception e) { Log.Write("Couldn't read settings: " + e.Message); }

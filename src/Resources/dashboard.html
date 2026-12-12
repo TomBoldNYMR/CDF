@@ -156,6 +156,11 @@
   @keyframes pickin{0%{box-shadow:0 0 0 0 rgba(231,195,90,.7);transform:scale(.99)}40%{box-shadow:0 0 0 8px rgba(231,195,90,0);transform:none}100%{box-shadow:none}}
   .why{font-size:12.5px;color:var(--gold)}
   .why::before{content:"🔥 ";}
+  .whynot{margin:0 0 12px;padding:10px 12px;border:1px solid var(--line,#2a3138);border-radius:10px;font-size:12.5px;color:var(--muted)}
+  .whynot b{color:var(--text,#e6e6e6)}
+  .whynot ul{margin:6px 0 0;padding-left:18px}
+  .whynot li{margin:2px 0}
+  .whynot button{margin-left:6px;padding:2px 9px;font-size:12px}
   .list-head{display:flex;align-items:baseline;gap:10px;margin:4px 0 8px}
   .list-head h3{margin:0;font-size:15px}
   .list-head span{color:var(--muted);font-size:12.5px}
@@ -392,6 +397,7 @@ const CITIES = [["", "My Facebook location"], ["london","London"], ["birmingham"
   ["exeter","Exeter"], ["cardiff","Cardiff"], ["swansea","Swansea"], ["glasgow","Glasgow"], ["edinburgh","Edinburgh"],
   ["aberdeen","Aberdeen"], ["dundee","Dundee"], ["belfast","Belfast"], ["__custom","Custom…"]];
 
+let LEFT_OUT = {}, LEFT_EX = {};
 let META, S, LISTINGS = [], VIEW = "live", lastRefreshId = null, firstLoad = true, LAST_ST = null, CLOCK_SKEW = 0;
 let liveSeen = null;
 let lastVisit = +(localStorageGet("lastVisit") || 0);
@@ -603,6 +609,8 @@ function badgeList(r){
   const s = statusBadge(r); if (s) badges.unshift(s);
   (r.variants && r.variants.length ? r.variants.slice(0, 3) : (r.variant ? [r.variant] : [])).slice().reverse()
     .forEach(v => badges.unshift(`<span class="b good" title="Engine / variant">${esc(v)}</span>`));
+  const tickedEngines = (S.variants && S.variants[r.make]) || [];
+  if (tickedEngines.length && !(r.variants && r.variants.length)) badges.unshift(`<span class="b age" title="The listing doesn't say which engine yet. The app reads the full listing to find out.">Engine not stated</span>`);
   if (r.chassis && r.chassis.length) badges.unshift(`<span class="b good" title="${r.chassis_from_year ? "Worked out from the model and year" : "Stated in the listing"}">${esc(r.chassis.join("/"))}${r.chassis_from_year ? " (by year)" : ""}</span>`);
   if (r.matches_search === false) badges.unshift(`<span class="b sus" title="Still tracked because you saved it">Outside your current search</span>`);
   if (r.is_hot && !r.pick_dismissed && S.top_picks !== "off") badges.unshift(`<span class="b kw" title="${esc(r.hot_reasons.join(" · "))}">🔥 Top pick</span>`);
@@ -666,6 +674,36 @@ function card(r){
       <a class="go" href="${esc(r.url)}" target="_blank" rel="noopener">View on Facebook</a>
     </div></div>`;
 }
+function whyNotHtml(shownCount){
+  const v = readView();
+  const inSearch = LISTINGS.filter(r => r.matches_search !== false && !r.hidden);
+  const byDeal = inSearch.filter(r => !matches(r, v)).length;
+  const ex = k => (LEFT_EX[k] && LEFT_EX[k].length) ? ` (${LEFT_EX[k].map(esc).join(", ")}…)` : "";
+  const gbpOr = (n, f) => n ? gbp(n) : f;
+  const lines = [
+    ["engine_unknown", n => `${n} don't say the engine in the title yet <button class="ghost" onclick="fixWhy('unknown_engine')">Show them</button>`],
+    ["other_engine",   n => `${n} are engines you haven't ticked${ex("other_engine")}`],
+    ["other_chassis",  n => `${n} are other generations${ex("other_chassis")}`],
+    ["chassis_unknown",n => `${n} have no year, so the generation can't be told`],
+    ["other_model",    n => `${n} are other models${ex("other_model")}`],
+    ["model_unknown",  n => `${n} don't say the model`],
+    ["price_high",     n => `${n} are over ${gbpOr(S.max_price, "your max price")}`],
+    ["price_low",      n => `${n} are under ${gbpOr(S.min_price, "your min price")}`],
+    ["mileage",        n => `${n} are outside your mileage`],
+    ["year",           n => `${n} are outside your years`],
+  ].filter(([k]) => LEFT_OUT[k]).map(([k, f]) => `<li>${f(LEFT_OUT[k])}</li>`);
+  if (byDeal) lines.push(`<li>${byDeal} are hidden by the deal or fault options under <b>Deal filters</b></li>`);
+  if (!lines.length) return "";
+  const total = Object.values(LEFT_OUT).reduce((a, b) => a + b, 0) + byDeal;
+  return `<div class="whynot"><b>Why not more?</b> Facebook gave ${total + shownCount} cars of your makes in the last 2 weeks. Left out:<ul>${lines.join("")}</ul></div>`;
+}
+async function fixWhy(what){
+  if (what === "unknown_engine") {
+    $("#includeUnknownVariant").checked = true;
+    S = (await api("/api/settings", { include_unknown_variant: true })).settings;
+    await loadListings();
+  }
+}
 function render(){
   const rows = visible();
   const live = VIEW === "live";
@@ -685,13 +723,13 @@ function render(){
         ${picks.length ? `<div class="rows">${picks.map(r => mk(r, true)).join("")}</div>`
           : `<div class="picks-empty">None right now. Picks need enough similar cars to compare prices against, so they start appearing after a few checks.</div>`}
       </div>`;
-    g.innerHTML = picksHtml + `<div class="list-head"><h3>All matches</h3><span>${rest.length} car${rest.length===1?"":"s"}</span></div>
+    g.innerHTML = picksHtml + whyNotHtml(rows.length) + `<div class="list-head"><h3>All matches</h3><span>${rest.length} car${rest.length===1?"":"s"}</span></div>
       <div class="rows">${rest.slice(0, 400).map(r => mk(r, false)).join("")}</div>`;
     g.className = "";
     $("#count").textContent = rows.length + (rows.length === 1 ? " car" : " cars") + " match everything";
     updateLiveStats(rows);
   } else {
-    g.innerHTML = rows.slice(0, 400).map(card).join("");
+    g.innerHTML = (VIEW === "all" ? whyNotHtml(rows.length).replace('class="whynot"', 'class="whynot" style="grid-column:1/-1"') : "") + rows.slice(0, 400).map(card).join("");
   }
   const e = $("#empty");
   e.style.display = rows.length ? "none" : "";
@@ -735,7 +773,7 @@ function tick(){
                              : "Every car that matches everything you've set, updated automatically.") + nextTxt;
   if (secs > 5400) { const hh = Math.floor(secs/3600), mm = Math.floor(secs % 3600 / 60); cd.textContent = hh + "h " + mm + "m"; }
 }
-async function loadListings(){ LISTINGS = (await api("/api/listings")).listings; render(); }
+async function loadListings(){ const d = await api("/api/listings"); LISTINGS = d.listings; LEFT_OUT = d.left_out || {}; LEFT_EX = d.left_out_examples || {}; render(); }
 async function mark(id, field, value){ await api("/api/mark", {id, field, value}); const r = LISTINGS.find(x => x.id === id); if (r) r[field] = value; render(); }
 
 // ---------- status, refresh, alerts ----------

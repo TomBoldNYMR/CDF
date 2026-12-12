@@ -225,13 +225,37 @@ namespace CarDealFinder
             if (make == "BMW")
             {
                 var bm = Regex.Match(t, @"\b([1-8])\d\d(?:cd|ci|tds|td|ti|is|si|d|i|x|e)?\b");
-                if (bm.Success) model = bm.Groups[1].Value + " Series";
+                if (bm.Success) { model = bm.Groups[1].Value + " Series"; return; }
             }
             else if (make == "Mercedes-Benz")
             {
                 var mm = Regex.Match(t, @"\b([abcegs])\s?\d{3}\b");
-                if (mm.Success) model = mm.Groups[1].Value.ToUpperInvariant() + "-Class";
+                if (mm.Success) { model = mm.Groups[1].Value.ToUpperInvariant() + "-Class"; return; }
             }
+            model = ModelFromChassis(make, t);
+        }
+
+        /// <summary>
+        /// "BMW E46 coupe", "VW Mk5 GTI"? Work the model out from a chassis code in the title. Only codes of 3+
+        /// characters with a digit (E46, W204, 8P, not "Mk5" on its own, which every model has). If several models
+        /// share it (E46 = 3 Series and M3) the everyday one wins: the one with the most engines listed.
+        /// </summary>
+        string ModelFromChassis(string make, string lowTitle)
+        {
+            Dictionary<string, List<Gen>> ch;
+            if (!Chassis.TryGetValue(make, out ch)) return null;
+            Dictionary<string, List<string>> vn; VariantNames.TryGetValue(make, out vn);
+            string best = null; int bestN = -1;
+            foreach (var m in ch)
+                foreach (var g in m.Value)
+                {
+                    var code = (g.code ?? "").ToLowerInvariant();
+                    if (code.Length < 3 || !Regex.IsMatch(code, @"\d") || code.StartsWith("mk") || code.Contains(" ")) continue;
+                    if (!Regex.IsMatch(lowTitle, @"(?<![a-z0-9])" + Regex.Escape(code) + @"(?![a-z0-9])")) continue;
+                    List<string> vl; int n = vn != null && vn.TryGetValue(m.Key, out vl) ? vl.Count : 0;
+                    if (n > bestN) { best = m.Key; bestN = n; }
+                }
+            return best;
         }
 
         /// <summary>Which keyword groups appear in the text. For faults, skips "cambelt done", "new clutch", "no rust".</summary>
@@ -367,30 +391,37 @@ namespace CarDealFinder
         /// </summary>
         public static bool PassesSearchFilters(Listing r, Dictionary<string, object> s, bool lenient)
         {
+            return FilterReason(r, s, lenient) == null;
+        }
+
+        /// <summary>Why a car is left out of your search (null = it's in). Used for the "why not more?" breakdown.</summary>
+        public static string FilterReason(Listing r, Dictionary<string, object> s, bool lenient = false)
+        {
             if (r.price.HasValue)
             {
                 var mx = Settings.Int(s, "max_price"); var mn = Settings.Int(s, "min_price");
-                if (mx.HasValue && mx > 0 && r.price > mx) return false;
-                if (mn.HasValue && mn > 0 && r.price < mn) return false;
+                if (mx.HasValue && mx > 0 && r.price > mx) return "price_high";
+                if (mn.HasValue && mn > 0 && r.price < mn) return "price_low";
             }
             if (r.mileage.HasValue && r.mileage > 0)
             {
                 var mx = Settings.Int(s, "max_mileage"); var mn = Settings.Int(s, "min_mileage");
-                if (mx.HasValue && mx > 0 && r.mileage > mx) return false;
-                if (mn.HasValue && mn > 0 && r.mileage < mn) return false;
+                if (mx.HasValue && mx > 0 && r.mileage > mx) return "mileage";
+                if (mn.HasValue && mn > 0 && r.mileage < mn) return "mileage";
             }
             if (r.year.HasValue)
             {
                 var mn = Settings.Int(s, "min_year"); var mx = Settings.Int(s, "max_year");
-                if (mn.HasValue && mn > 0 && r.year < mn) return false;
-                if (mx.HasValue && mx > 0 && r.year > mx) return false;
+                if (mn.HasValue && mn > 0 && r.year < mn) return "year";
+                if (mx.HasValue && mx > 0 && r.year > mx) return "year";
             }
             var makes = Settings.Makes(s);
             if (makes.Count > 0)
             {
-                if (r.make == null || !makes.Contains(r.make)) return false;
+                if (r.make == null || !makes.Contains(r.make)) return "other_make";
                 var models = Settings.ModelsFor(s, r.make);
-                if (models.Count > 0 && (r.model == null || !models.Contains(r.model))) return false;
+                if (models.Count > 0 && r.model == null) return "model_unknown";
+                if (models.Count > 0 && !models.Contains(r.model)) return "other_model";
             }
             var chCh = PerMake(s, "chassis", r.make);
             var chV = PerMake(s, "variants", r.make);
@@ -399,16 +430,16 @@ namespace CarDealFinder
                 var vi = App.Deals.Identify(r);
                 if (chCh.Count > 0)
                 {
-                    if (vi.chassis.Count == 0) { if (!lenient) return false; }
-                    else if (!vi.chassis.Any(chCh.Contains)) return false;
+                    if (vi.chassis.Count == 0) { if (!lenient) return "chassis_unknown"; }
+                    else if (!vi.chassis.Any(chCh.Contains)) return "other_chassis";
                 }
                 if (chV.Count > 0)
                 {
-                    if (vi.variants.Count == 0) { if (!lenient && !Settings.Bool(s, "include_unknown_variant", false)) return false; }
-                    else if (!chV.Any(x => vi.variants.Any(v => v.Equals(x, StringComparison.OrdinalIgnoreCase)))) return false;
+                    if (vi.variants.Count == 0) { if (!lenient && !Settings.Bool(s, "include_unknown_variant", true)) return "engine_unknown"; }
+                    else if (!chV.Any(x => vi.variants.Any(v => v.Equals(x, StringComparison.OrdinalIgnoreCase)))) return "other_engine";
                 }
             }
-            return true;
+            return null;
         }
 
         /// <summary>Adds typical price, % below, low-mileage flag, keywords and faults to each listing.</summary>

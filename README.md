@@ -93,7 +93,9 @@ This works for **all 520 models of all 51 makes**: about 1,100 generations and 3
 How it works:
 - **Chassis:** if the listing states it ("E46"), that's used. Otherwise it's worked out from the model and year, and the badge says "(by year)".
 - **Engine:** comes from the title or the seller's description. "320cd", "320 Cd" and "320CD" all count as 320Cd. A car can show more than one, such as "1.6 CDTi · SRi". Ticking either finds it.
-- **Cars that don't say which engine** are hidden, unless you tick **Also show cars that don't say which engine**. The app still opens their listings to find out.
+- **Cars that don't say which engine** are shown by default with an **Engine not stated** badge, because most Marketplace titles only say "BMW 3 Series". Untick **Also show cars that don't say which engine** to hide them. Either way, the app opens their listings to find out.
+- **Titles with only a chassis code,** such as "BMW E46 touring" or "Mercedes W204 estate", are matched to the right model.
+- **Why not more?** Under your matches, a box shows what each filter left out, such as other generations (E90…), engines you didn't tick (318i…) and cars over your max price, with a button to show cars that don't say their engine.
 - **Extra Facebook searches** run for what you tick, such as "BMW E46" and "BMW 320Cd".
 - **Fairer prices:** a car is compared with others of the same engine (a 320Cd with other 320Cds) when there are enough of them.
 

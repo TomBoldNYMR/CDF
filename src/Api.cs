@@ -63,7 +63,25 @@ namespace CarDealFinder
                     if (r.Query.TryGetValue("days", out d)) int.TryParse(d, out days);
                     // Saved cars always come along (for the Saved tab), even if your make/model/price filters
                     // no longer match them; everything else must match the search filters.
-                    var rows = App.Store.All(days).Where(l => l.starred || Deals.PassesSearchFilters(l, s)).ToList();
+                    var recent = App.Store.All(days);
+                    var rows = recent.Where(l => l.starred || Deals.PassesSearchFilters(l, s)).ToList();
+                    // "Why not more?" - what each filter is leaving out, for the cars Facebook gave us.
+                    var leftOut = new Dictionary<string, object>();
+                    foreach (var l in recent)
+                    {
+                        var why = Deals.FilterReason(l, s);
+                        if (why == null || why == "other_make") continue;
+                        leftOut[why] = (leftOut.ContainsKey(why) ? (int)leftOut[why] : 0) + 1;
+                    }
+                    var examples = new Dictionary<string, object>();
+                    foreach (var grp in recent.Select(l => new { l, why = Deals.FilterReason(l, s) })
+                                              .Where(x => x.why == "other_model" || x.why == "other_chassis" || x.why == "other_engine")
+                                              .GroupBy(x => x.why))
+                        examples[grp.Key] = grp.Select(x => x.why == "other_model" ? x.l.model
+                                                 : x.why == "other_chassis" ? string.Join("/", App.Deals.Identify(x.l).chassis)
+                                                 : App.Deals.Identify(x.l).variant)
+                                               .Where(x => !string.IsNullOrEmpty(x)).GroupBy(x => x).OrderByDescending(g => g.Count())
+                                               .Take(4).Select(g => (object)g.Key).ToList();
                     var inSearch = new HashSet<string>(rows.Where(l => Deals.PassesSearchFilters(l, s)).Select(l => l.id));
                     var enriched = App.Deals.Enrich(rows);
                     var level = Settings.Str(s, "top_picks");
@@ -79,7 +97,7 @@ namespace CarDealFinder
                         e["hot_since"] = l != null ? l.hot_since : null;
                         e["pick_dismissed"] = l != null && l.pick_dismissed;
                     }
-                    return J(new Dictionary<string, object> { {"listings", enriched} });
+                    return J(new Dictionary<string, object> { {"listings", enriched}, {"left_out", leftOut}, {"left_out_examples", examples} });
                 }
                 case "GET /api/status":
                 {

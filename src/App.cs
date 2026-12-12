@@ -728,6 +728,12 @@ namespace CarDealFinder
             idf("2006 Volvo V70 D5 SE", null, "", "P2(year) D5");
             idf("2010 Audi A4 2.0 TDI S line avant", null, "", "B8(year) 2.0 TDI");
             idf("2021 Cupra Leon 2.0 TSI VZ2", null, "", "KL(year) 2.0 TSI");
+            {   // "BMW E46 coupe" has no "3 Series" in it - the chassis code says which model
+                string mk2, md2;
+                deals.DetectMakeModel("2003 BMW E46 coupe 5 speed", out mk2, out md2); check(md2 == "3 Series", "model from chassis code (E46 -> 3 Series): " + md2);
+                deals.DetectMakeModel("Mercedes W204 estate", out mk2, out md2); check(md2 == "C-Class", "model from chassis code (W204 -> C-Class): " + md2);
+                deals.DetectMakeModel("VW golf mk5 gti", out mk2, out md2); check(md2 == "Golf", "named model still wins: " + md2);
+            }
             idf("2008 Mitsubishi Lancer Evo X FQ-330", null, "", "Evo X FQ-330");
             idf("2014 Skoda Fabia 5J 1.2 TSI Monte Carlo", null, "", "5J 1.2 TSI");
             idf("2004 Vauxhall Astra 1.6", null, "£1,600 ono, 120k miles", "G/H(year) 1.6");
@@ -745,7 +751,14 @@ namespace CarDealFinder
                 return Deals.PassesSearchFilters(l, fs);
             };
             check(passes("2003 BMW 320Cd", "") && passes("2002 BMW 330ci", "") && !passes("2003 BMW 318i", "")
-                  && !passes("2009 BMW 320Cd", "") && !passes("2003 BMW 3 Series", ""), "filter E46 + 320Cd/330Ci");
+                  && !passes("2009 BMW 320Cd", "") && passes("2003 BMW 3 Series", ""), "filter E46 + 320Cd/330Ci (engine not stated shown by default)");
+            fs["include_unknown_variant"] = false;
+            check(!passes("2003 BMW 3 Series", "") && passes("2003 BMW E46 320cd coupe", ""), "engine-not-stated hidden when you untick it");
+            fs["include_unknown_variant"] = true; fs["max_price"] = 4000;
+            check(Deals.FilterReason(new Listing { id = "w1", title = "2008 BMW 320d", make = "BMW", model = "3 Series", year = 2008 }, fs) == "other_chassis"
+                  && Deals.FilterReason(new Listing { id = "w2", title = "2003 BMW 318i", make = "BMW", model = "3 Series", year = 2003 }, fs) == "other_engine"
+                  && Deals.FilterReason(new Listing { id = "w3", title = "2003 BMW 320d", make = "BMW", model = "3 Series", year = 2003, price = 5000 }, fs) == "price_high",
+                  "why-not reasons (E90 = other generation, 318i = other engine)");
             var lenientCar = new Listing { id = "x1", title = "2003 BMW 3 Series", make = "BMW", model = "3 Series", year = 2003 };
             check(Deals.PassesSearchFilters(lenientCar, fs, true), "unknown engine still gets its listing read");
             App.Deals = saveDeals;
