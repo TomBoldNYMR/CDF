@@ -97,6 +97,23 @@ namespace CarDealFinder
                         e["hot_since"] = l != null ? l.hot_since : null;
                         e["pick_dismissed"] = l != null && l.pick_dismissed;
                     }
+                    // Live tracker lists everything the recent checks pulled in, not just full matches: the other
+                    // cars come too (seen in the last 2 days), marked found_only with the reason they don't match.
+                    double since = Time.Now() - 2 * 86400;
+                    var others = recent.Where(l => !l.starred && l.last_seen >= since)
+                                       .Select(l => new { l, why = Deals.FilterReason(l, s) })
+                                       .Where(x => x.why != null).OrderByDescending(x => x.l.last_seen).Take(1500).ToList();
+                    var whyById = others.ToDictionary(x => x.l.id, x => x.why);
+                    var otherRows = App.Deals.Enrich(others.Select(x => x.l).ToList());   // own price pool, so E90s don't skew E46 prices
+                    foreach (var e in otherRows)
+                    {
+                        var id = e["id"] as string;
+                        e["matches_search"] = false; e["found_only"] = true; e["left_out_reason"] = whyById[id];
+                        e["is_hot"] = false; e["hot_reasons"] = new List<string>(); e["hot_since"] = null; e["pick_dismissed"] = false;
+                        var desc = e.ContainsKey("description") ? e["description"] as string : null;
+                        if (desc != null && desc.Length > 400) e["description"] = desc.Substring(0, 400) + "…";
+                    }
+                    enriched.AddRange(otherRows);
                     return J(new Dictionary<string, object> { {"listings", enriched}, {"left_out", leftOut}, {"left_out_examples", examples} });
                 }
                 case "GET /api/status":

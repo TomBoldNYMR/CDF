@@ -83,6 +83,11 @@ Every release is tested on a real Windows PC with Microsoft Edge before it's pub
 
 If any test fails, the release isn't published.
 
+### Live tracker layout
+1. **Top picks** at the top: the stand-out deals.
+2. **Matches everything:** cars that pass all your filters.
+3. **Everything else found:** every other car from recent checks (the last 2 days), each with a badge saying which filter it misses, such as "✕ Other generation (E90)", "✕ Over £4,000" or "✕ Engine not ticked (318i)". The other tabs still show only your matches.
+
 ## Chassis codes and engines
 
 This works for **all 520 models of all 51 makes**: about 1,100 generations and 3,400 engines and trims. After you pick a make and model, you can also pick:

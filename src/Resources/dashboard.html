@@ -161,6 +161,8 @@
   .whynot ul{margin:6px 0 0;padding-left:18px}
   .whynot li{margin:2px 0}
   .whynot button{margin-left:6px;padding:2px 9px;font-size:12px}
+  .others > *{opacity:.82}
+  .others > *:hover{opacity:1}
   .list-head{display:flex;align-items:baseline;gap:10px;margin:4px 0 8px}
   .list-head h3{margin:0;font-size:15px}
   .list-head span{color:var(--muted);font-size:12.5px}
@@ -397,7 +399,7 @@ const CITIES = [["", "My Facebook location"], ["london","London"], ["birmingham"
   ["exeter","Exeter"], ["cardiff","Cardiff"], ["swansea","Swansea"], ["glasgow","Glasgow"], ["edinburgh","Edinburgh"],
   ["aberdeen","Aberdeen"], ["dundee","Dundee"], ["belfast","Belfast"], ["__custom","Custom…"]];
 
-let LEFT_OUT = {}, LEFT_EX = {};
+let LEFT_OUT = {}, LEFT_EX = {}, OTHERS_SHOWN = 300;
 let META, S, LISTINGS = [], VIEW = "live", lastRefreshId = null, firstLoad = true, LAST_ST = null, CLOCK_SKEW = 0;
 let liveSeen = null;
 let lastVisit = +(localStorageGet("lastVisit") || 0);
@@ -557,6 +559,9 @@ function visible(){
     if (VIEW === "new" && r.first_seen * 1000 <= lastVisit) return false;
     return matches(r, v);
   });
+  return sortRows(rows, v);
+}
+function sortRows(rows, v){
   const by = {
     overall: (a,b) => b.overall_score - a.overall_score || b.first_seen - a.first_seen,
     haggle: (a,b) => b.haggle_score - a.haggle_score || b.days_listed - a.days_listed,
@@ -568,6 +573,30 @@ function visible(){
     below: (a,b) => (b.pct_below ?? -1e9) - (a.pct_below ?? -1e9),
   }[v.sort] || ((a,b) => b.overall_score - a.overall_score);
   return rows.sort(by);
+}
+// Live tracker: every other car the recent checks pulled in, with why it isn't a full match.
+const WHY_TEXT = {
+  price_high: r => `Over ${S.max_price ? gbp(S.max_price) : "your max price"}`,
+  price_low: r => `Under ${S.min_price ? gbp(S.min_price) : "your min price"}`,
+  mileage: r => "Outside your mileage", year: r => "Outside your years",
+  other_make: r => r.make ? `Other make (${r.make})` : "Make not recognised",
+  other_model: r => `Other model (${r.model})`, model_unknown: r => "Model not stated",
+  other_chassis: r => `Other generation${r.chassis && r.chassis.length ? " (" + r.chassis.join("/") + ")" : ""}`,
+  chassis_unknown: r => "No year, so generation unknown",
+  other_engine: r => `Engine not ticked${r.variant ? " (" + r.variant + ")" : ""}`,
+  engine_unknown: r => "Engine not stated",
+};
+function liveOthers(){
+  const v = readView();
+  const rows = LISTINGS.filter(r => {
+    if (r.hidden) return false;
+    if (v.hideSold && (r.status === "sold" || r.status === "pending")) return false;
+    if (r.found_only) { r._why = (WHY_TEXT[r.left_out_reason] || (() => "Outside your search"))(r); return true; }
+    if (r.matches_search === false) return false;               // saved car outside the search: Saved tab
+    if (!matches(r, v)) { r._why = "Misses your deal or fault options"; return true; }
+    return false;
+  });
+  return sortRows(rows, v);
 }
 function ago(ts){
   const m = Math.round((Date.now()/1000 - ts)/60);
@@ -607,6 +636,7 @@ function badgeList(r){
   r.good_keywords.forEach(k => badges.push(`<span class="b kw">${esc(k)}</span>`));
   r.faults.forEach(f => badges.push(`<span class="b fault">⚠ ${esc(f.includes(": ") ? f.split(": ")[1] : f)}</span>`));
   const s = statusBadge(r); if (s) badges.unshift(s);
+  if (r._why && (r.found_only || r.matches_search !== false)) badges.unshift(`<span class="b sus" title="Why it isn't in your matches">✕ ${esc(r._why)}</span>`);
   (r.variants && r.variants.length ? r.variants.slice(0, 3) : (r.variant ? [r.variant] : [])).slice().reverse()
     .forEach(v => badges.unshift(`<span class="b good" title="Engine / variant">${esc(v)}</span>`));
   const tickedEngines = (S.variants && S.variants[r.make]) || [];
@@ -723,16 +753,21 @@ function render(){
         ${picks.length ? `<div class="rows">${picks.map(r => mk(r, true)).join("")}</div>`
           : `<div class="picks-empty">None right now. Picks need enough similar cars to compare prices against, so they start appearing after a few checks.</div>`}
       </div>`;
-    g.innerHTML = picksHtml + whyNotHtml(rows.length) + `<div class="list-head"><h3>All matches</h3><span>${rest.length} car${rest.length===1?"":"s"}</span></div>
-      <div class="rows">${rest.slice(0, 400).map(r => mk(r, false)).join("")}</div>`;
+    const others = liveOthers();
+    const shownOthers = others.slice(0, OTHERS_SHOWN);
+    g.innerHTML = picksHtml + `<div class="list-head"><h3>Matches everything</h3><span>${rest.length} car${rest.length===1?"":"s"}</span></div>
+      <div class="rows">${rest.slice(0, 400).map(r => mk(r, false)).join("") || `<div class="picks-empty">None yet. Everything found is listed below.</div>`}</div>
+      <div class="list-head" style="margin-top:18px"><h3>Everything else found</h3><span>${others.length} car${others.length===1?"":"s"} from recent checks. Each one says which filter it misses.</span></div>
+      <div class="rows others">${shownOthers.map(r => mk(r, false)).join("")}</div>
+      ${others.length > shownOthers.length ? `<button class="ghost" style="margin:10px 0" onclick="OTHERS_SHOWN += 300; render()">Show ${Math.min(300, others.length - shownOthers.length)} more (${others.length - shownOthers.length} left)</button>` : ""}`;
     g.className = "";
-    $("#count").textContent = rows.length + (rows.length === 1 ? " car" : " cars") + " match everything";
+    $("#count").textContent = rows.length + (rows.length === 1 ? " car matches" : " cars match") + " everything · " + (rows.length + others.length) + " found in total";
     updateLiveStats(rows);
   } else {
     g.innerHTML = (VIEW === "all" ? whyNotHtml(rows.length).replace('class="whynot"', 'class="whynot" style="grid-column:1/-1"') : "") + rows.slice(0, 400).map(card).join("");
   }
   const e = $("#empty");
-  e.style.display = rows.length ? "none" : "";
+  e.style.display = rows.length || VIEW === "live" ? "none" : "";
   e.innerHTML = LISTINGS.length ? "No cars match these filters. Try loosening the deal or fault options."
                                 : "No listings yet. The first refresh is running, or click <b>Refresh now</b>.";
 }
