@@ -44,7 +44,7 @@ namespace CarDealFinder
                     var makes = App.Deals.Makes.ToDictionary(kv => kv.Key, kv => (object)kv.Value);
                     return J(new Dictionary<string, object> {
                         {"makes", makes}, {"faults", App.Deals.FaultsRaw}, {"settings", Settings.Load()}, {"demo", w.Demo},
-                        {"version", AppInfo.Version} });
+                        {"version", AppInfo.Version}, {"variants", App.Deals.VariantsRaw} });
                 case "POST /api/settings":
                 {
                     var patch = BodyObj(r);

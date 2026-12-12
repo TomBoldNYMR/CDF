@@ -82,7 +82,7 @@ namespace CarDealFinder
         {
             var dir = Path.Combine(dataDir, "data");
             Directory.CreateDirectory(dir);
-            foreach (var f in new[] { "faults.json", "makes_models.json" })
+            foreach (var f in new[] { "faults.json", "makes_models.json", "variants.json" })
             {
                 var p = Path.Combine(dir, f);
                 if (!File.Exists(p)) File.WriteAllBytes(p, Bytes(f));

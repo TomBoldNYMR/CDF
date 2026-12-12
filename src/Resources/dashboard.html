@@ -225,6 +225,8 @@
       <div class="makes" id="makeList"></div>
       <div class="chips" id="makeChips"></div>
       <div id="modelPicker"></div>
+      <label class="chk" style="margin-top:8px"><input type="checkbox" id="includeUnknownVariant"> Also show cars that don't say which engine</label>
+      <p class="hint">Chassis is taken from the listing, or worked out from the model and year. The engine comes from the title or the seller's description.</p>
     </div>
   </details>
 
@@ -409,6 +411,7 @@ function fillForm(){
     $("#"+k).value = S[k] ?? "";
   $("#headless").checked = !!S.headless;
   $("#autoUpdate").checked = S.auto_update !== false;
+  $("#includeUnknownVariant").checked = !!S.include_unknown_variant;
   $("#ver").textContent = META.version ? "v" + META.version : "";
   setSeg("transmission", S.transmission || "any");
   setSeg("fuel", S.fuel || "any");
@@ -442,7 +445,35 @@ function renderMakes(){
     : `<span class="hint" style="margin:0">All makes</span>`;
   $("#modelPicker").innerHTML = S.makes.map(m => `<div class="model-group"><h4>${esc(m)} models <span class="hint">(none ticked = all)</span></h4>
      <div class="models" data-make="${esc(m)}">${META.makes[m].map(md =>
-       `<label><input type="checkbox" value="${esc(md)}" ${((S.models||{})[m]||[]).includes(md)?"checked":""}><span>${esc(md)}</span></label>`).join("")}</div></div>`).join("");
+       `<label><input type="checkbox" value="${esc(md)}" ${((S.models||{})[m]||[]).includes(md)?"checked":""}><span>${esc(md)}</span></label>`).join("")}</div></div>
+     <div class="variant-picker" data-make="${esc(m)}"></div>`).join("");
+  document.querySelectorAll("#modelPicker .models").forEach(g => g.addEventListener("change", () => renderVariantPicker(g.dataset.make)));
+  S.makes.forEach(renderVariantPicker);
+}
+// Chassis codes (with their years) and engine variants for a make - for the ticked models, or all its models.
+function renderVariantPicker(make){
+  const box = document.querySelector(`.variant-picker[data-make="${CSS.escape(make)}"]`); if (!box) return;
+  const data = (META.variants || {})[make] || {};
+  const ticked = [...document.querySelectorAll(`#modelPicker .models[data-make="${CSS.escape(make)}"] input:checked`)].map(i => i.value);
+  const models = ticked.length ? ticked : Object.keys(Object.assign({}, data.chassis || {}, data.variants || {}));
+  const gens = new Map();
+  models.forEach(md => ((data.chassis || {})[md] || []).forEach(([code, from, to]) => {
+    const g = gens.get(code); gens.set(code, g ? [Math.min(g[0], from), Math.max(g[1], to)] : [from, to]);
+  }));
+  const vars = new Set();
+  models.forEach(md => ((data.variants || {})[md] || []).forEach(v => vars.add(v)));
+  // engines seen on Marketplace for this make (e.g. ones not in the built-in list)
+  LISTINGS.filter(r => r.make === make && r.variant && (!ticked.length || ticked.includes(r.model))).forEach(r => vars.add(r.variant));
+  const selCh = ((S.chassis || {})[make]) || [], selV = ((S.variants || {})[make]) || [];
+  selCh.forEach(c => { if (!gens.has(c)) gens.set(c, null); }); selV.forEach(v => vars.add(v));
+  if (!gens.size && !vars.size) { box.innerHTML = ""; return; }
+  const chip = (kind, value, label, title) => `<label title="${esc(title || "")}"><input type="checkbox" data-kind="${kind}" value="${esc(value)}"
+      ${(kind === "chassis" ? selCh : selV).includes(value) ? "checked" : ""}><span>${esc(label)}</span></label>`;
+  box.innerHTML = (gens.size ? `<div class="model-group"><h4>${esc(make)} chassis <span class="hint">(none ticked = all)</span></h4>
+      <div class="models">${[...gens].map(([c, y]) => chip("chassis", c, y ? `${c} ${String(y[0]).slice(2)}–${y[1] >= new Date().getFullYear() ? "now" : String(y[1]).slice(2)}` : c,
+        y ? `${c}: ${y[0]}–${y[1]}` : c)).join("")}</div></div>` : "") +
+    (vars.size ? `<div class="model-group"><h4>${esc(make)} engine / variant <span class="hint">(none ticked = all)</span></h4>
+      <div class="models">${[...vars].map(v => chip("variants", v, v)).join("")}</div></div>` : "");
 }
 function renderFaults(){
   const v = S.view || {}, sel = v.faults || [];
@@ -459,17 +490,23 @@ function renderFaults(){
 function readForm(){
   const num = id => { const v = $("#"+id).value; return v === "" ? null : +v; };
   const loc = $("#location").value === "__custom" ? $("#locationCustom").value.trim().toLowerCase() : $("#location").value;
-  const models = {};
-  document.querySelectorAll("#modelPicker .models").forEach(g => {
+  const models = {}, chassis = {}, variants = {};
+  document.querySelectorAll("#modelPicker .models[data-make]").forEach(g => {
     const picked = [...g.querySelectorAll("input:checked")].map(i => i.value);
     if (picked.length) models[g.dataset.make] = picked;
+  });
+  document.querySelectorAll("#modelPicker .variant-picker").forEach(box => {
+    const c = [...box.querySelectorAll('input[data-kind="chassis"]:checked')].map(i => i.value);
+    const v = [...box.querySelectorAll('input[data-kind="variants"]:checked')].map(i => i.value);
+    if (c.length) chassis[box.dataset.make] = c;
+    if (v.length) variants[box.dataset.make] = v;
   });
   return {
     location: loc, radius_miles: +$("#radius").value,
     min_price: num("min_price"), max_price: num("max_price"), min_mileage: num("min_mileage"), max_mileage: num("max_mileage"),
     min_year: num("min_year"), max_year: num("max_year"),
     transmission: getSeg("transmission"), fuel: getSeg("fuel"),
-    makes: S.makes, models,
+    makes: S.makes, models, chassis, variants, include_unknown_variant: $("#includeUnknownVariant").checked,
     scrolls: num("scrolls") || 8, detail_limit: num("detail_limit") ?? 40,
     parallel_tabs: Math.max(1, Math.min(4, num("parallel_tabs") || 3)), headless: $("#headless").checked,
     view: readView(),
@@ -564,6 +601,8 @@ function badgeList(r){
   r.good_keywords.forEach(k => badges.push(`<span class="b kw">${esc(k)}</span>`));
   r.faults.forEach(f => badges.push(`<span class="b fault">⚠ ${esc(f.includes(": ") ? f.split(": ")[1] : f)}</span>`));
   const s = statusBadge(r); if (s) badges.unshift(s);
+  if (r.variant) badges.unshift(`<span class="b good" title="Engine / variant">${esc(r.variant)}</span>`);
+  if (r.chassis && r.chassis.length) badges.unshift(`<span class="b good" title="${r.chassis_from_year ? "Worked out from the model and year" : "Stated in the listing"}">${esc(r.chassis.join("/"))}${r.chassis_from_year ? " (by year)" : ""}</span>`);
   if (r.matches_search === false) badges.unshift(`<span class="b sus" title="Still tracked because you saved it">Outside your current search</span>`);
   if (r.is_hot && !r.pick_dismissed && S.top_picks !== "off") badges.unshift(`<span class="b kw" title="${esc(r.hot_reasons.join(" · "))}">🔥 Top pick</span>`);
   return badges;
@@ -617,7 +656,7 @@ function card(r){
     </div>
     <div class="body">
       <div class="price">${gbp(r.price)} ${r.price_drop?`<s>${gbp(r.old_price)}</s>`:""}
-        ${r.typical_price?`<span class="typ">typical ${gbp(r.typical_price)} · ${r.comparables} similar</span>`:""}</div>
+        ${r.typical_price?`<span class="typ">typical ${gbp(r.typical_price)} · ${r.comparables} similar${r.compared_with && r.variant && r.compared_with === r.variant ? " " + esc(r.variant) + "s" : ""}</span>`:""}</div>
       <div class="title">${esc(r.title)}</div>
       <div class="meta">${meta.map(esc).map(m=>`<span>${m}</span>`).join("")}</div>
       <div class="age-line"><b>${ageText(r)}</b>${dropText(r)?`<span>${esc(dropText(r))}</span>`:""}${offerHtml(r)}</div>

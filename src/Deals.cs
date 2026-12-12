@@ -27,8 +27,142 @@ namespace CarDealFinder
         static readonly Regex FixedAfter = new Regex(@"^\W{0,3}(\w+\W+){0,3}?(done|changed|replaced|renewed|fixed|recently|kit fitted|receipts|just been|has been|was done|new)\b");
         static readonly Regex FixedBefore = new Regex(@"\b(new|no|recent|replaced|fresh|brand new|not|never)\W+(\w+\W+){0,1}$");
 
+        public class Gen { public string code; public int from, to; }
+        public class VariantInfo { public List<string> chassis = new List<string>(); public bool chassisFromYear; public string variant; }
+
+        public Dictionary<string, Dictionary<string, List<Gen>>> Chassis = new Dictionary<string, Dictionary<string, List<Gen>>>();
+        public Dictionary<string, Dictionary<string, List<string>>> VariantNames = new Dictionary<string, Dictionary<string, List<string>>>();
+        public object VariantsRaw;
+        readonly System.Collections.Concurrent.ConcurrentDictionary<string, KeyValuePair<string, VariantInfo>> idCache =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, KeyValuePair<string, VariantInfo>>();
+
+        void LoadVariants(string path)
+        {
+            if (!File.Exists(path)) return;
+            VariantsRaw = Json.Read(File.ReadAllText(path));
+            foreach (var mk in Json.Obj(VariantsRaw))
+            {
+                if (mk.Key.StartsWith("_")) continue;
+                var m = Json.Obj(mk.Value);
+                var ch = new Dictionary<string, List<Gen>>();
+                if (m.ContainsKey("chassis"))
+                    foreach (var model in Json.Obj(m["chassis"]))
+                        ch[model.Key] = Json.Arr(model.Value).Select(g => { var a = Json.Arr(g); return new Gen {
+                            code = a[0].ToString(), from = Json.Int(a[1]) ?? 0, to = Json.Int(a[2]) ?? 9999 }; }).ToList();
+                Chassis[mk.Key] = ch;
+                var vn = new Dictionary<string, List<string>>();
+                if (m.ContainsKey("variants"))
+                    foreach (var model in Json.Obj(m["variants"])) vn[model.Key] = Json.Strings(model.Value);
+                VariantNames[mk.Key] = vn;
+            }
+        }
+
+        /// <summary>Regex for a name as people type it: "320Cd" also matches "320cd", "320 CD"; "1.9 TDI" matches "1.9tdi".</summary>
+        static string Flex(string name)
+        {
+            var parts = name.ToLowerInvariant().Split(new[] { ' ', '-' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(t => Regex.Replace(Regex.Escape(t), @"(?<=[0-9])(?=[a-z])|(?<=[a-z])(?=[0-9])", @"\s?"));
+            return string.Join(@"[\s\-]*", parts);
+        }
+
+        static bool NeedsModelNextToIt(string code)
+        {
+            // Plain numbers ("993", "90", "313") and very short codes ("H", "R", "GT") are only trusted next to the model name.
+            return code.Length <= 2;
+        }
+
+        static bool Found(string text, string name, string model)
+        {
+            string core;
+            var mk = Regex.Match(name, @"^Mk(\d+)$", RegexOptions.IgnoreCase);
+            if (mk.Success) core = @"(?:mk|mark)\s?" + mk.Groups[1].Value;
+            else core = Flex(name);
+            if (NeedsModelNextToIt(name) || mk.Success && model != null)
+            {
+                if (model == null) return false;
+                var mm = Flex(model) + @"(?:\W{1,3}[a-z]{1,2})?";   // allow one short word between: "astra h 1.6"
+                if (mk.Success)   // "Mk5 Golf", "Golf Mk5", "golf mk 5"
+                    return Regex.IsMatch(text, @"(?<![a-z0-9])(?:" + mm + @"\W{0,3}" + core + "|" + core + @"\W{0,3}" + mm + @")(?![a-z0-9])")
+                        || Regex.IsMatch(text, @"(?<![a-z0-9])" + core + @"(?![a-z0-9])");
+                return Regex.IsMatch(text, @"(?<![a-z0-9])(?:" + mm + @"\W{0,3}" + core + "|" + core + @"\W{1,3}" + mm + @")(?![a-z0-9])");
+            }
+            if (Regex.IsMatch(name, @"^[\d.\/]+$"))   // numbers: not a price, mileage, engine size in cc or power
+                return Regex.IsMatch(text, @"(?<![£$a-z0-9.,])" + core + @"(?![a-z0-9]|,\d|\s?(?:k\b|miles|mi\b|cc|bhp|hp|ps|reg|owners?|mpg|km))");
+            return Regex.IsMatch(text, @"(?<![a-z0-9])" + core + @"(?![a-z0-9])");
+        }
+
+        static string BmwVariant(string text)
+        {
+            var m = Regex.Match(text, @"(?<![a-z0-9])([1-8]\d{2})\s?(cd|ci|tds|td|ti|is|si|d|i|e)(?![a-z0-9])");
+            if (!m.Success) return null;
+            var suf = m.Groups[2].Value;
+            suf = suf == "ci" ? "Ci" : suf == "cd" ? "Cd" : suf;
+            return m.Groups[1].Value + suf;
+        }
+
+        static string MercVariant(string text)
+        {
+            var m = Regex.Match(text, @"(?<![a-z0-9])(clk|slk|cls|ml|gl|a|b|c|e|s)\s?(\d{3})(?![a-z0-9])");
+            return m.Success ? m.Groups[1].Value.ToUpperInvariant() + m.Groups[2].Value : null;
+        }
+
+        /// <summary>
+        /// Which chassis (E46, Mk5, W204...) and engine variant (320Cd, GTI, C220...) a listing is. Uses what the
+        /// seller wrote first; otherwise works the chassis out from the model and year.
+        /// </summary>
+        public VariantInfo Identify(Listing l)
+        {
+            var key = (l.title ?? "") + "|" + (l.description ?? "").Length + "|" + l.year + "|" + l.model;
+            KeyValuePair<string, VariantInfo> hit;
+            if (l.id != null && idCache.TryGetValue(l.id, out hit) && hit.Key == key) return hit.Value;
+            var v = Identify(l.make, l.model, l.year, l.title, l.description);
+            if (l.id != null) idCache[l.id] = new KeyValuePair<string, VariantInfo>(key, v);
+            return v;
+        }
+
+        public VariantInfo Identify(string make, string model, int? year, string title, string description)
+        {
+            var r = new VariantInfo();
+            if (make == null) return r;
+            var t = Regex.Replace((title ?? "").ToLowerInvariant(), @"\s+", " ");
+            var all = t + " \n " + Regex.Replace((description ?? "").ToLowerInvariant(), @"\s+", " ");
+            Dictionary<string, List<Gen>> gens;
+            if (Chassis.TryGetValue(make, out gens))
+            {
+                var models = model != null && gens.ContainsKey(model) ? new[] { model } : gens.Keys.ToArray();
+                foreach (var text in new[] { t, all })
+                {
+                    foreach (var md in models)
+                        foreach (var g in gens[md])
+                            if (!r.chassis.Contains(g.code) && Found(text, g.code, md)) r.chassis.Add(g.code);
+                    if (r.chassis.Count > 0) break;
+                }
+                if (r.chassis.Count == 0 && model != null && year.HasValue && gens.ContainsKey(model))
+                {
+                    r.chassis = gens[model].Where(g => year >= g.from && year <= g.to).Select(g => g.code).ToList();
+                    r.chassisFromYear = r.chassis.Count > 0;
+                }
+            }
+            Dictionary<string, List<string>> names;
+            var candidates = new List<KeyValuePair<string, string>>();   // name, model it belongs to
+            if (VariantNames.TryGetValue(make, out names))
+                foreach (var md in (model != null && names.ContainsKey(model) ? new[] { model } : names.Keys.ToArray()))
+                    foreach (var n in names[md]) candidates.Add(new KeyValuePair<string, string>(n, md));
+            candidates = candidates.OrderByDescending(c => c.Key.Length).ToList();
+            foreach (var text in new[] { t, all })
+            {
+                foreach (var c in candidates)
+                    if (Found(text, c.Key, c.Value)) { r.variant = c.Key; break; }
+                if (r.variant == null && make == "BMW") r.variant = BmwVariant(text);
+                if (r.variant == null && make == "Mercedes-Benz") r.variant = MercVariant(text);
+                if (r.variant != null) break;
+            }
+            return r;
+        }
+
         public Deals(string dataDir)
         {
+            LoadVariants(Path.Combine(dataDir, "variants.json"));
             foreach (var kv in Json.Obj(Json.Read(File.ReadAllText(Path.Combine(dataDir, "makes_models.json")))))
                 Makes[kv.Key] = Json.Strings(kv.Value);
             FaultsRaw = Json.Read(File.ReadAllText(Path.Combine(dataDir, "faults.json")));
@@ -66,7 +200,7 @@ namespace CarDealFinder
                 if (HasWord(t, m.ToLowerInvariant())) { model = m; return; }
             if (make == "BMW")
             {
-                var bm = Regex.Match(t, @"\b([1-8])\d\d[dixe]?\b");
+                var bm = Regex.Match(t, @"\b([1-8])\d\d(?:cd|ci|tds|td|ti|is|si|d|i|x|e)?\b");
                 if (bm.Success) model = bm.Groups[1].Value + " Series";
             }
             else if (make == "Mercedes-Benz")
@@ -195,7 +329,19 @@ namespace CarDealFinder
         }
 
         /// <summary>Hard filters from the search settings (Facebook sometimes ignores its own).</summary>
-        public static bool PassesSearchFilters(Listing r, Dictionary<string, object> s)
+        public static bool PassesSearchFilters(Listing r, Dictionary<string, object> s) { return PassesSearchFilters(r, s, false); }
+
+        static List<string> PerMake(Dictionary<string, object> s, string key, string make)
+        {
+            object v; if (make == null || !s.TryGetValue(key, out v)) return new List<string>();
+            object m; return Json.Obj(v).TryGetValue(make, out m) ? Json.Strings(m) : new List<string>();
+        }
+
+        /// <summary>
+        /// lenient = also let through cars whose chassis/engine isn't known yet, so the app still opens their
+        /// listing to find out (used when choosing what to read, not for what's shown).
+        /// </summary>
+        public static bool PassesSearchFilters(Listing r, Dictionary<string, object> s, bool lenient)
         {
             if (r.price.HasValue)
             {
@@ -222,6 +368,22 @@ namespace CarDealFinder
                 var models = Settings.ModelsFor(s, r.make);
                 if (models.Count > 0 && (r.model == null || !models.Contains(r.model))) return false;
             }
+            var chCh = PerMake(s, "chassis", r.make);
+            var chV = PerMake(s, "variants", r.make);
+            if ((chCh.Count > 0 || chV.Count > 0) && App.Deals != null)
+            {
+                var vi = App.Deals.Identify(r);
+                if (chCh.Count > 0)
+                {
+                    if (vi.chassis.Count == 0) { if (!lenient) return false; }
+                    else if (!vi.chassis.Any(chCh.Contains)) return false;
+                }
+                if (chV.Count > 0)
+                {
+                    if (vi.variant == null) { if (!lenient && !Settings.Bool(s, "include_unknown_variant", false)) return false; }
+                    else if (!chV.Any(x => x.Equals(vi.variant, StringComparison.OrdinalIgnoreCase))) return false;
+                }
+            }
             return true;
         }
 
@@ -238,9 +400,21 @@ namespace CarDealFinder
                     pool[key].Add(r);
                 }
 
+            // Same engine variant compared with itself when there are enough examples (a 320Cd with other 320Cds).
+            var vinfo = rows.ToDictionary(x => x.id, x => Identify(x));
+            var poolV = new Dictionary<string, List<Listing>>();
+            foreach (var r in rows)
+                if (r.make != null && vinfo[r.id].variant != null && r.year.HasValue && r.price.HasValue && r.price >= 300)
+                {
+                    var key = r.make + "|" + vinfo[r.id].variant.ToLowerInvariant();
+                    if (!poolV.ContainsKey(key)) poolV[key] = new List<Listing>();
+                    poolV[key].Add(r);
+                }
             var output = new List<Dictionary<string, object>>();
             foreach (var r in rows)
             {
+                var vi = vinfo[r.id];
+                string comparedWith = r.model;
                 var text = (r.title ?? "") + "\n" + (r.description ?? "");
                 int? typical = null; double? pctBelow = null; int comps = 0;
                 if (r.make != null && r.model != null && r.year.HasValue && r.price.HasValue)
@@ -258,6 +432,19 @@ namespace CarDealFinder
                             typical = (int)med;
                             pctBelow = Math.Round((med - r.price.Value) / med * 100, 1);
                         }
+                    }
+                }
+                List<Listing> vgroup;
+                if (vi.variant != null && r.year.HasValue && r.price.HasValue &&
+                    poolV.TryGetValue(r.make + "|" + vi.variant.ToLowerInvariant(), out vgroup))
+                {
+                    var vp = vgroup.Where(o => Math.Abs(o.year.Value - r.year.Value) <= 2 && o.id != r.id)
+                                   .Select(o => (double)o.price.Value).OrderBy(p => p).ToList();
+                    if (vp.Count >= 4)
+                    {
+                        double med = vp.Count % 2 == 1 ? vp[vp.Count / 2] : (vp[vp.Count / 2 - 1] + vp[vp.Count / 2]) / 2;
+                        typical = (int)med; comps = vp.Count; comparedWith = vi.variant;
+                        pctBelow = Math.Round((med - r.price.Value) / med * 100, 1);
                     }
                 }
                 bool lowMiles = false; int? milesPerYear = null;
@@ -323,6 +510,8 @@ namespace CarDealFinder
                     {"first_price", firstPrice}, {"suggested_offer", offer}, {"offer_discount", Math.Round(disc)},
                     {"haggle_score", Math.Round(haggle, 1)}, {"overall_score", Math.Round(score + haggle, 1)},
                     {"last_checked", r.last_checked},
+                    {"chassis", vi.chassis}, {"chassis_from_year", vi.chassisFromYear}, {"variant", vi.variant},
+                    {"compared_with", comparedWith},
                 });
             }
             return output;

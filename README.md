@@ -83,6 +83,21 @@ Every release is tested on a real Windows PC with Microsoft Edge before it's pub
 
 If any test fails, the release isn't published.
 
+## Chassis codes and engines
+
+After you pick a make and model, you can also pick:
+- **Chassis or generation,** shown with their years. For example BMW **E36 / E46 / E90 / F30**, VW Golf **Mk4 / Mk5**, Mercedes **W203 / W204**, Vauxhall Astra **G / H**, Mazda MX-5 **NA / NB**, Porsche **996 / 997** and Audi A4 **B6 / B7**.
+- **Engine or variant.** For example **318i, 320d, 320Cd, 330i, 330Ci**, C220, E320, Golf GTI / GTD, Focus ST and 1.9 TDI. The list also picks up engines it has seen on Marketplace for that make.
+
+How it works:
+- **Chassis:** if the listing states it ("E46"), that's used. Otherwise it's worked out from the model and year, and the badge says "(by year)".
+- **Engine:** comes from the title or the seller's description. "320cd", "320 Cd" and "320CD" all count as 320Cd.
+- **Cars that don't say which engine** are hidden, unless you tick **Also show cars that don't say which engine**. The app still opens their listings to find out.
+- **Extra Facebook searches** run for what you tick, such as "BMW E46" and "BMW 320Cd".
+- **Fairer prices:** a car is compared with others of the same engine (a 320Cd with other 320Cds) when there are enough of them.
+
+To add or change codes and engines, edit `variants.json` in the data folder, then restart the app.
+
 ## Live tracker
 
 The app opens on the **Live tracker** tab. It lists every car that matches everything you've set and updates on its own whenever a check finishes:

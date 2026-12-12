@@ -69,8 +69,24 @@ namespace CarDealFinder
             foreach (var make in Settings.Makes(s))
             {
                 var models = Settings.ModelsFor(s, make);
+                // Ticked chassis codes and engine variants get their own searches first - they find exactly those cars.
+                var specific = new List<string>();
+                foreach (var key in new[] { "chassis", "variants" })
+                {
+                    object v; if (!s.TryGetValue(key, out v)) continue;
+                    object list; if (!Json.Obj(v).TryGetValue(make, out list)) continue;
+                    foreach (var code in Json.Strings(list))
+                    {
+                        // short or generic names read better with the model: "Golf Mk5", "Golf GTI", "Astra H"
+                        var owner = App.Deals == null ? null : ModelFor(make, code, key, models);
+                        bool generic = code.Length <= 3 || code.StartsWith("Mk", StringComparison.OrdinalIgnoreCase) || code.Contains(" ")
+                                       || !Regex.IsMatch(code, @"\d");
+                        specific.Add(make + " " + (generic && owner != null ? owner + " " : "") + code);
+                    }
+                }
+                queries.AddRange(specific.Distinct());
                 if (models.Count > 0) queries.AddRange(models.Select(m => make + " " + m));
-                else queries.Add(make);
+                else if (specific.Count == 0) queries.Add(make);
             }
             int max = Settings.Int(s, "max_keyword_searches") ?? 8;
             foreach (var term in queries.Take(max))
@@ -83,6 +99,16 @@ namespace CarDealFinder
                 urls.Add(new KeyValuePair<string, string>(term, basePath + "/search?" + Encode(p)));
             }
             return urls;
+        }
+
+        static string ModelFor(string make, string code, string key, List<string> preferred)
+        {
+            var d = App.Deals;
+            IEnumerable<string> owners = key == "chassis"
+                ? (d.Chassis.ContainsKey(make) ? d.Chassis[make].Where(kv => kv.Value.Any(g => g.code == code)).Select(kv => kv.Key) : new string[0])
+                : (d.VariantNames.ContainsKey(make) ? d.VariantNames[make].Where(kv => kv.Value.Contains(code)).Select(kv => kv.Key) : new string[0]);
+            var list = owners.ToList();
+            return list.FirstOrDefault(preferred.Contains) ?? list.FirstOrDefault();
         }
 
         static string Encode(IEnumerable<KeyValuePair<string, string>> q)

@@ -15,6 +15,7 @@
     <EmbeddedResource Include="Resources\dashboard.html" LogicalName="CarDealFinder.dashboard.html" />
     <EmbeddedResource Include="Resources\faults.json" LogicalName="CarDealFinder.faults.json" />
     <EmbeddedResource Include="Resources\makes_models.json" LogicalName="CarDealFinder.makes_models.json" />
+    <EmbeddedResource Include="Resources\variants.json" LogicalName="CarDealFinder.variants.json" />
     <EmbeddedResource Include="Resources\icon.ico" LogicalName="CarDealFinder.icon.ico" />
   </ItemGroup>
 </Project>

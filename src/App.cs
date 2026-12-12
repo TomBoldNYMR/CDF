@@ -688,6 +688,51 @@ namespace CarDealFinder
             vs["view"] = new Dictionary<string, object> { {"faultMode", "hide"} };
             var faulty = car(30, 9, 1, 0, false); faulty["faults"] = new List<string> { "Gearbox" };
             check(!Deals.MatchesView(faulty, vs) && Deals.MatchesView(car(30, 9, 1, 0, false), vs), "filters respected (hide faulty)");
+            // ---- chassis and engine variants ----
+            Func<string, int?, string, string, string> idf = (title, yr, desc, expect) =>
+            {
+                string mk, md; deals.DetectMakeModel(title, out mk, out md);
+                var v = deals.Identify(mk, md, yr ?? Parsing.ParseYear(title), title, desc);
+                var got = string.Join("/", v.chassis) + (v.chassisFromYear ? "(year)" : "") + " " + (v.variant ?? "-");
+                check(got == expect, "identify '" + title + "' -> " + got + (got == expect ? "" : "   (expected " + expect + ")"));
+                return got;
+            };
+            idf("2003 BMW 3 series 320Cd SE", null, "", "E46(year) 320Cd");
+            idf("BMW E36 328i coupe", 1997, "", "E36 328i");
+            idf("2004 BMW 320 cd sport", null, "", "E46(year) 320Cd");
+            idf("2001 BMW 330CI M sport", null, "", "E46(year) 330Ci");
+            idf("2008 BMW 3 Series", null, "e92 335i, full history", "E92 335i");
+            idf("2006 BMW 320d", null, "", "E46/E90/E91/E92(year) 320d");
+            idf("1995 BMW 318is", null, "", "E36(year) 318is");
+            idf("2007 Volkswagen Golf GTI", null, "Mk5 in red", "Mk5 GTI");
+            idf("2009 VW Golf 1.9 TDI", null, "", "Mk5/Mk6(year) 1.9 TDI");
+            idf("2010 Mercedes C220 CDI Sport", null, "", "W204(year) C220");
+            idf("2007 Vauxhall Astra H 1.6 SXi", null, "", "H 1.6");
+            idf("2007 Vauxhall Astra 1.6", null, "2 owners, 90k miles, H reg", "H(year) 1.6");
+            idf("1999 Porsche 911 Carrera", null, "996 manual, 90k", "996 Carrera");
+            idf("2002 Ford Focus ST170", null, "", "Mk1(year) -");
+            idf("2016 Ford Focus ST", null, "", "Mk3(year) ST");
+            idf("2012 Land Rover Defender 90", null, "TD5? no, 2.2 TDCi, 90k miles", "90 2.2 TDCi");
+            idf("2004 Vauxhall Astra 1.6", null, "£1,600 ono, 120k miles", "G/H(year) 1.6");
+            idf("2005 Porsche 911", null, "£993 deposit taken", "996/997(year) -");
+            var fs = Settings.Defaults();
+            fs["min_year"] = null;
+            fs["makes"] = new List<string> { "BMW" };
+            fs["chassis"] = new Dictionary<string, object> { { "BMW", new List<string> { "E46" } } };
+            fs["variants"] = new Dictionary<string, object> { { "BMW", new List<string> { "320Cd", "330Ci" } } };
+            var saveDeals = App.Deals; App.Deals = deals;
+            Func<string, string, bool> passes = (title, desc) =>
+            {
+                string mk, md; deals.DetectMakeModel(title, out mk, out md);
+                var l = new Listing { id = title + desc, title = title, description = desc, make = mk, model = md, year = Parsing.ParseYear(title) };
+                return Deals.PassesSearchFilters(l, fs);
+            };
+            check(passes("2003 BMW 320Cd", "") && passes("2002 BMW 330ci", "") && !passes("2003 BMW 318i", "")
+                  && !passes("2009 BMW 320Cd", "") && !passes("2003 BMW 3 Series", ""), "filter E46 + 320Cd/330Ci");
+            var lenientCar = new Listing { id = "x1", title = "2003 BMW 3 Series", make = "BMW", model = "3 Series", year = 2003 };
+            check(Deals.PassesSearchFilters(lenientCar, fs, true), "unknown engine still gets its listing read");
+            App.Deals = saveDeals;
+
             // ---- human-like scheduling ----
             var hs = Settings.Defaults(); hs["browsing_style"] = "balanced";
             var hb = Human.For(hs);

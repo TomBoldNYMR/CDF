@@ -771,7 +771,7 @@ namespace CarDealFinder
             // backlog from earlier checks (newest first) - so nothing is left unread for long.
             var newSetForOrder = new HashSet<string>(newIds);
             var todo = store.All(14)
-                            .Where(l => !l.details_done && !l.hidden && l.status != "sold" && Deals.PassesSearchFilters(l, s))
+                            .Where(l => !l.details_done && !l.hidden && l.status != "sold" && Deals.PassesSearchFilters(l, s, true))
                             .OrderByDescending(l => newSetForOrder.Contains(l.id))
                             .ThenByDescending(l => l.first_seen)
                             .Take(limit).ToList();
@@ -783,7 +783,7 @@ namespace CarDealFinder
             var hotIds = new HashSet<string>(store.All(60).Where(l => l.hot_since.HasValue).Select(l => l.id));
             var due = store.All(60)
                 .Where(l => l.status != "sold" && !l.hidden && !newSet.Contains(l.id) && l.details_done &&
-                            (l.last_checked ?? 0) < cutoff && (l.starred || Deals.PassesSearchFilters(l, s)))
+                            (l.last_checked ?? 0) < cutoff && (l.starred || Deals.PassesSearchFilters(l, s, true)))
                 .OrderByDescending(l => l.starred)
                 .ThenByDescending(l => hotIds.Contains(l.id))
                 .ThenBy(l => l.last_checked ?? 0)
